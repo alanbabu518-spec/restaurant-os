@@ -2,19 +2,20 @@ import jwt from "jsonwebtoken";
 
 const authenticate = (req, res, next) => {
   try {
-    const authHeader = req.headers.authorization;
+    // Read access token from HTTP-only cookie
+    const accessToken = req.cookies?.accessToken;
 
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    if (!accessToken) {
       return res.status(401).json({
         success: false,
         message: "Authentication required",
       });
     }
 
-    const token = authHeader.split(" ")[1];
+    // Verify access token
+    const decoded = jwt.verify(accessToken, process.env.JWT_SECRET);
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
+    // Validate token payload
     if (!decoded.sub || !decoded.restaurantId || !decoded.role) {
       return res.status(401).json({
         success: false,
@@ -22,6 +23,7 @@ const authenticate = (req, res, next) => {
       });
     }
 
+    // Attach authenticated user to request
     req.user = {
       id: decoded.sub,
       restaurantId: decoded.restaurantId,
@@ -32,7 +34,7 @@ const authenticate = (req, res, next) => {
   } catch (error) {
     return res.status(401).json({
       success: false,
-      message: "Invalid or expired token",
+      message: "Invalid or expired access token",
     });
   }
 };

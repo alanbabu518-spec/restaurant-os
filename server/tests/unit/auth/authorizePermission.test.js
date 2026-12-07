@@ -1,49 +1,42 @@
 import { describe, it, expect, vi } from "vitest";
+
 import authorizePermission from "../../../src/middlewares/authorizePermission.js";
+import { ROLE_PERMISSIONS } from "../../../src/config/rolePermissions.js";
 
 describe("authorizePermission middleware", () => {
-  it("should allow OWNER to access dashboard", () => {
-    const req = {
-      user: { role: "OWNER" },
-    };
+  const roles = ["OWNER", "MANAGER", "CHEF", "WAITER", "CASHIER"];
 
-    const res = {};
-    const next = vi.fn();
+  const permissions = Object.keys(ROLE_PERMISSIONS);
 
-    authorizePermission("dashboard")(req, res, next);
+  roles.forEach((role) => {
+    permissions.forEach((permission) => {
+      it(`${role} should ${
+        ROLE_PERMISSIONS[permission].includes(role)
+          ? "access"
+          : "be denied access to"
+      } ${permission}`, () => {
+        const req = {
+          user: { role },
+        };
 
-    expect(next).toHaveBeenCalledOnce();
-  });
+        const res = {
+          status: vi.fn().mockReturnThis(),
+          json: vi.fn(),
+        };
 
-  it("should allow WAITER to access tables", () => {
-    const req = {
-      user: { role: "WAITER" },
-    };
+        const next = vi.fn();
 
-    const res = {};
-    const next = vi.fn();
+        authorizePermission(permission)(req, res, next);
 
-    authorizePermission("tables")(req, res, next);
-
-    expect(next).toHaveBeenCalledOnce();
-  });
-
-  it("should reject WAITER from accessing billing", () => {
-    const req = {
-      user: { role: "WAITER" },
-    };
-
-    const res = {
-      status: vi.fn().mockReturnThis(),
-      json: vi.fn(),
-    };
-
-    const next = vi.fn();
-
-    authorizePermission("billing")(req, res, next);
-
-    expect(res.status).toHaveBeenCalledWith(403);
-    expect(next).not.toHaveBeenCalled();
+        if (ROLE_PERMISSIONS[permission].includes(role)) {
+          expect(next).toHaveBeenCalledOnce();
+          expect(res.status).not.toHaveBeenCalled();
+        } else {
+          expect(res.status).toHaveBeenCalledWith(403);
+          expect(next).not.toHaveBeenCalled();
+        }
+      });
+    });
   });
 
   it("should reject unauthenticated users", () => {
