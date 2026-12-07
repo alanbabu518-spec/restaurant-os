@@ -1,8 +1,10 @@
 import { Routes, Route, Navigate } from "react-router-dom";
+
 import Login from "./pages/Login.jsx";
 import Register from "./pages/Register.jsx";
-import ProtectedRoute from "./components/ProtectedRoute.jsx";
+import Staff from "./pages/Staff.jsx";
 
+import ProtectedRoute from "./components/ProtectedRoute.jsx";
 import { useAuth } from "./context/AuthContext.jsx";
 
 const Dashboard = () => {
@@ -32,6 +34,7 @@ const App = () => {
 
       <Route element={<ProtectedRoute />}>
         <Route path="/dashboard" element={<Dashboard />} />
+        <Route path="/staff" element={<Staff />} />
       </Route>
 
       <Route path="/" element={<Navigate to="/dashboard" replace />} />
