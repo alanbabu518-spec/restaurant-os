@@ -14,7 +14,6 @@ enum UserRole {
   CHEF
   WAITER
   CASHIER
-  STORE_MANAGER
 }
 
 model Restaurant {

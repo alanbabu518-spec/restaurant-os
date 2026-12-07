@@ -1,34 +1,43 @@
-import { useEffect, useState } from "react";
-import api from "./services/api";
+import { Routes, Route, Navigate } from "react-router-dom";
+import Login from "./pages/Login.jsx";
+import Register from "./pages/Register.jsx";
+import ProtectedRoute from "./components/ProtectedRoute.jsx";
 
-function App() {
-  const [message, setMessage] = useState("Connecting...");
-  const [loading, setLoading] = useState(true);
+import { useAuth } from "./context/AuthContext.jsx";
 
-  useEffect(() => {
-    const checkBackend = async () => {
-      try {
-        const response = await api.get("/health");
-        setMessage(response.data.message);
-      } catch (error) {
-        setMessage("Backend connection failed!");
-        console.error(error);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    checkBackend();
-  }, []);
+const Dashboard = () => {
+  const { user, logout } = useAuth();
 
   return (
-    <div>
-      <h1>RestaurantOS</h1>
-      <h2>AI Powered Restaurant Management Platform</h2>
+    <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center gap-4">
+      <h1 className="text-3xl font-bold">RestaurantOS Dashboard</h1>
 
-      <p>{loading ? "Checking backend..." : message}</p>
+      <p>Welcome, {user?.name}</p>
+
+      <button
+        onClick={logout}
+        className="bg-red-500 hover:bg-red-600 px-5 py-2 rounded-lg"
+      >
+        Logout
+      </button>
     </div>
   );
-}
+};
+
+const App = () => {
+  return (
+    <Routes>
+      <Route path="/login" element={<Login />} />
+      <Route path="/register" element={<Register />} />
+
+      <Route element={<ProtectedRoute />}>
+        <Route path="/dashboard" element={<Dashboard />} />
+      </Route>
+
+      <Route path="/" element={<Navigate to="/dashboard" replace />} />
+      <Route path="*" element={<Navigate to="/dashboard" replace />} />
+    </Routes>
+  );
+};
 
 export default App;
