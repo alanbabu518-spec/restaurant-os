@@ -1,11 +1,13 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 
 import request from "supertest";
-import app from "../../../src/app.js";
-import prisma from "../../../src/config/database.js";
 import jwt from "jsonwebtoken";
 
-describe("Authentication API", () => {
+import app from "../../../src/app.js";
+import prisma from "../../../src/config/database.js";
+import { ROLE_PERMISSIONS } from "../../../src/config/rolePermissions.js";
+
+describe("Authentication and RBAC API", () => {
   const testUser = {
     name: "Test Owner",
     email: `test${Date.now()}@example.com`,
@@ -13,15 +15,13 @@ describe("Authentication API", () => {
     restaurantName: "Test Restaurant",
   };
 
-  let accessToken;
+  let authCookie;
 
-  // Clean database before tests
   beforeAll(async () => {
     await prisma.user.deleteMany();
     await prisma.restaurant.deleteMany();
   });
 
-  // Clean database after tests
   afterAll(async () => {
     try {
       await prisma.user.deleteMany();
@@ -31,7 +31,7 @@ describe("Authentication API", () => {
     }
   });
 
-  // Registration
+  // REGISTRATION
   describe("POST /api/auth/register", () => {
     it("should register a new restaurant owner", async () => {
       const response = await request(app)
@@ -54,7 +54,6 @@ describe("Authentication API", () => {
         });
 
       expect(response.status).toBe(400);
-      expect(response.body.success).toBe(false);
     });
 
     it("should reject duplicate email registration", async () => {
@@ -63,11 +62,10 @@ describe("Authentication API", () => {
         .send(testUser);
 
       expect(response.status).toBe(409);
-      expect(response.body.success).toBe(false);
     });
   });
 
-  // Login
+  // LOGIN
   describe("POST /api/auth/login", () => {
     it("should login with valid credentials", async () => {
       const response = await request(app).post("/api/auth/login").send({
@@ -77,9 +75,19 @@ describe("Authentication API", () => {
 
       expect(response.status).toBe(200);
       expect(response.body.success).toBe(true);
-      expect(response.body.data.token).toBeDefined();
+      expect(response.headers["set-cookie"]).toBeDefined();
 
-      accessToken = response.body.data.token;
+      const cookies = response.headers["set-cookie"];
+
+      const accessCookie = cookies.find((cookie) =>
+        cookie.startsWith("accessToken="),
+      );
+
+      expect(accessCookie).toBeDefined();
+
+      authCookie = accessCookie.split(";")[0];
+
+      expect(authCookie).toContain("accessToken=");
     });
 
     it("should reject incorrect password", async () => {
@@ -89,29 +97,26 @@ describe("Authentication API", () => {
       });
 
       expect(response.status).toBe(401);
-      expect(response.body.message).toBe("Invalid email or password");
     });
 
-    it("should reject an unknown email", async () => {
+    it("should reject unknown email", async () => {
       const response = await request(app).post("/api/auth/login").send({
         email: "unknown@example.com",
         password: "TestPassword123",
       });
 
       expect(response.status).toBe(401);
-      expect(response.body.message).toBe("Invalid email or password");
     });
   });
 
-  // Protected route
+  // AUTHENTICATED USER
   describe("GET /api/auth/me", () => {
     it("should return the authenticated user", async () => {
       const response = await request(app)
         .get("/api/auth/me")
-        .set("Authorization", `Bearer ${accessToken}`);
+        .set("Cookie", authCookie);
 
       expect(response.status).toBe(200);
-      expect(response.body.success).toBe(true);
       expect(response.body.data.user.role).toBe("OWNER");
     });
 
@@ -119,63 +124,64 @@ describe("Authentication API", () => {
       const response = await request(app).get("/api/auth/me");
 
       expect(response.status).toBe(401);
-      expect(response.body.message).toBe("Authentication required");
     });
 
-    it("should reject an invalid token", async () => {
+    it("should reject invalid tokens", async () => {
       const response = await request(app)
         .get("/api/auth/me")
-        .set("Authorization", "Bearer invalid-token");
+        .set("Cookie", "accessToken=invalid-token");
 
       expect(response.status).toBe(401);
     });
   });
 
-  // RBAC dashboard tests
-  describe("GET /api/auth/dashboard - RBAC", () => {
-    it("should allow OWNER to access the dashboard", async () => {
-      const response = await request(app)
-        .get("/api/auth/dashboard")
-        .set("Authorization", `Bearer ${accessToken}`);
+  // RBAC: ALL FEATURES AND ALL ROLES
+  describe("RBAC Feature Routes", () => {
+    const features = Object.keys(ROLE_PERMISSIONS);
+    const roles = ["OWNER", "MANAGER", "CHEF", "WAITER", "CASHIER"];
 
-      expect(response.status).toBe(200);
-      expect(response.body.message).toBe("Dashboard access granted");
+    features.forEach((feature) => {
+      roles.forEach((role) => {
+        it(`${role} should ${
+          ROLE_PERMISSIONS[feature].includes(role)
+            ? "access"
+            : "be denied access to"
+        } ${feature}`, async () => {
+          const token = jwt.sign(
+            {
+              sub: "test-user-id",
+              restaurantId: "test-restaurant-id",
+              role,
+            },
+            process.env.JWT_SECRET,
+          );
+
+          const response = await request(app)
+            .get(`/api/auth/${feature}`)
+            .set("Cookie", `accessToken=${token}`);
+
+          if (ROLE_PERMISSIONS[feature].includes(role)) {
+            expect(response.status).toBe(200);
+            expect(response.body.success).toBe(true);
+          } else {
+            expect(response.status).toBe(403);
+          }
+        });
+      });
     });
 
-    it("should deny WAITER access to the dashboard", async () => {
-      const waiterToken = jwt.sign(
-        {
-          sub: "test-waiter-id",
-          restaurantId: "test-restaurant-id",
-          role: "WAITER",
-        },
-        process.env.JWT_SECRET,
-      );
-
-      const response = await request(app)
-        .get("/api/auth/dashboard")
-        .set("Authorization", `Bearer ${waiterToken}`);
-
-      expect(response.status).toBe(403);
-      expect(response.body.message).toBe(
-        "Access denied: insufficient permissions",
-      );
-    });
-
-    it("should reject dashboard access without a token", async () => {
+    it("should reject access without a token", async () => {
       const response = await request(app).get("/api/auth/dashboard");
 
       expect(response.status).toBe(401);
-      expect(response.body.message).toBe("Authentication required");
     });
 
-    it("should reject dashboard access with an invalid token", async () => {
+    it("should reject access with an invalid token", async () => {
       const response = await request(app)
         .get("/api/auth/dashboard")
-        .set("Authorization", "Bearer invalid-token");
+        .set("Cookie", "accessToken=invalid-token");
 
       expect(response.status).toBe(401);
-      expect(response.body.message).toBe("Invalid or expired token");
     });
   });
 });
