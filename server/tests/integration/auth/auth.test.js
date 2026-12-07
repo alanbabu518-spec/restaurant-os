@@ -3,6 +3,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import request from "supertest";
 import app from "../../../src/app.js";
 import prisma from "../../../src/config/database.js";
+import jwt from "jsonwebtoken";
 
 describe("Authentication API", () => {
   const testUser = {
@@ -127,6 +128,54 @@ describe("Authentication API", () => {
         .set("Authorization", "Bearer invalid-token");
 
       expect(response.status).toBe(401);
+    });
+  });
+
+  // RBAC dashboard tests
+  describe("GET /api/auth/dashboard - RBAC", () => {
+    it("should allow OWNER to access the dashboard", async () => {
+      const response = await request(app)
+        .get("/api/auth/dashboard")
+        .set("Authorization", `Bearer ${accessToken}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.message).toBe("Dashboard access granted");
+    });
+
+    it("should deny WAITER access to the dashboard", async () => {
+      const waiterToken = jwt.sign(
+        {
+          sub: "test-waiter-id",
+          restaurantId: "test-restaurant-id",
+          role: "WAITER",
+        },
+        process.env.JWT_SECRET,
+      );
+
+      const response = await request(app)
+        .get("/api/auth/dashboard")
+        .set("Authorization", `Bearer ${waiterToken}`);
+
+      expect(response.status).toBe(403);
+      expect(response.body.message).toBe(
+        "Access denied: insufficient permissions",
+      );
+    });
+
+    it("should reject dashboard access without a token", async () => {
+      const response = await request(app).get("/api/auth/dashboard");
+
+      expect(response.status).toBe(401);
+      expect(response.body.message).toBe("Authentication required");
+    });
+
+    it("should reject dashboard access with an invalid token", async () => {
+      const response = await request(app)
+        .get("/api/auth/dashboard")
+        .set("Authorization", "Bearer invalid-token");
+
+      expect(response.status).toBe(401);
+      expect(response.body.message).toBe("Invalid or expired token");
     });
   });
 });
