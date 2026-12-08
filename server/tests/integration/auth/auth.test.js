@@ -135,12 +135,22 @@ describe("Authentication and RBAC API", () => {
     });
   });
 
-  // RBAC: ALL FEATURES AND ALL ROLES
+  // RBAC: FEATURE ACCESS
   describe("RBAC Feature Routes", () => {
-    const features = Object.keys(ROLE_PERMISSIONS);
+    // Only include feature routes currently mounted in app.js.
+    const FEATURE_ROUTES = {
+      staff: "/api/staff",
+      menu: "/api/menu/categories",
+      tables: "/api/tables",
+      orders: "/api/orders",
+      ingredients: "/api/ingredients",
+      recipes: "/api/recipes",
+      suppliers: "/api/suppliers",
+    };
+
     const roles = ["OWNER", "MANAGER", "CHEF", "WAITER", "CASHIER"];
 
-    features.forEach((feature) => {
+    Object.entries(FEATURE_ROUTES).forEach(([feature, route]) => {
       roles.forEach((role) => {
         it(`${role} should ${
           ROLE_PERMISSIONS[feature].includes(role)
@@ -157,7 +167,7 @@ describe("Authentication and RBAC API", () => {
           );
 
           const response = await request(app)
-            .get(`/api/auth/${feature}`)
+            .get(route)
             .set("Cookie", `accessToken=${token}`);
 
           if (ROLE_PERMISSIONS[feature].includes(role)) {
@@ -171,14 +181,14 @@ describe("Authentication and RBAC API", () => {
     });
 
     it("should reject access without a token", async () => {
-      const response = await request(app).get("/api/auth/dashboard");
+      const response = await request(app).get("/api/staff");
 
       expect(response.status).toBe(401);
     });
 
     it("should reject access with an invalid token", async () => {
       const response = await request(app)
-        .get("/api/auth/dashboard")
+        .get("/api/staff")
         .set("Cookie", "accessToken=invalid-token");
 
       expect(response.status).toBe(401);
