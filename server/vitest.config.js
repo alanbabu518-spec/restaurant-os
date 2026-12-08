@@ -5,5 +5,9 @@ export default defineConfig({
     environment: "node",
     include: ["tests/**/*.test.js"],
     setupFiles: ["./tests/setup.js"],
+
+    // Run integration test files sequentially
+    fileParallelism: false,
+    maxWorkers: 1,
   },
 });

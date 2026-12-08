@@ -2,12 +2,77 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+
+    <!-- viewport-fit=cover lets env(safe-area-inset-*) work on notched phones;
+         resizes-content keeps layouts stable when the on-screen keyboard opens -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+
+    <title>RestaurantOS | Restaurant management platform</title>
+    <meta
+      name="description"
+      content="RestaurantOS is an AI-powered restaurant management platform for orders, tables, menus, recipes, inventory, suppliers and expenses."
+    />
+    <meta name="application-name" content="RestaurantOS" />
+
+    <!-- Private, login-protected app: keep it out of search results -->
+    <meta name="robots" content="noindex, nofollow" />
+
+    <!-- Browser UI colour (address bar on mobile) -->
+    <meta
+      name="theme-color"
+      content="#faf8f5"
+      media="(prefers-color-scheme: light)"
+    />
+    <meta
+      name="theme-color"
+      content="#0c0a09"
+      media="(prefers-color-scheme: dark)"
+    />
+    <meta name="color-scheme" content="light" />
+
+    <!-- Icons -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>client</title>
+
+    <!-- Installed-to-home-screen behaviour -->
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="RestaurantOS" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+
+    <!-- Link previews (Slack, WhatsApp, LinkedIn) -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="RestaurantOS" />
+    <meta
+      property="og:title"
+      content="RestaurantOS | Restaurant management platform"
+    />
+    <meta
+      property="og:description"
+      content="Orders, tables, menus, inventory, suppliers and expenses in one place, with AI insights."
+    />
+    <meta name="twitter:card" content="summary" />
+
+    <!-- Font: preconnect saves a round trip; display=swap shows text immediately -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Paints the page colour before the CSS bundle loads, so there is no white flash -->
+    <style>
+      html {
+        background: #faf8f5;
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>
+    <noscript>RestaurantOS needs JavaScript enabled to run.</noscript>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
