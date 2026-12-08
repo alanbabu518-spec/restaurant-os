@@ -1,23 +1,41 @@
 const errorHandler = (error, req, res, next) => {
   console.error(error);
 
-  // Handle duplicate unique values from Prisma
   if (error.code === "P2002") {
+    return res
+      .status(409)
+      .json({ success: false, message: "This record already exists" });
+  }
+
+  // Record is referenced by other data (orders, recipes, purchases...)
+  if (error.code === "P2003") {
     return res.status(409).json({
       success: false,
-      message: "This record already exists",
+      message:
+        "This record is linked to other data and cannot be deleted or changed",
     });
   }
 
-  // Handle invalid JSON
-  if (error instanceof SyntaxError && error.status === 400) {
-    return res.status(400).json({
+  if (error.code === "P2025") {
+    return res
+      .status(404)
+      .json({ success: false, message: "Record not found" });
+  }
+
+  // Write conflict that survived the retries
+  if (error.code === "P2034") {
+    return res.status(409).json({
       success: false,
-      message: "Invalid JSON format",
+      message: "Another update was in progress. Please try again.",
     });
   }
 
-  // Handle application errors
+  if (error instanceof SyntaxError && error.status === 400) {
+    return res
+      .status(400)
+      .json({ success: false, message: "Invalid JSON format" });
+  }
+
   const statusCode = error.statusCode || 500;
 
   return res.status(statusCode).json({

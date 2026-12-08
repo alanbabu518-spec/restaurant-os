@@ -190,18 +190,31 @@ const SLIDES = [
   { src: "/images/auth-dining.webp", pos: "50% 50%" },
 ];
 
+// Capability query as a hook, so only ONE brand panel is mounted (no double image loads).
+const useMediaQuery = (query) => {
+  const [matches, setMatches] = useState(
+    () => window.matchMedia(query).matches,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia(query);
+    const onChange = (e) => setMatches(e.matches);
+    setMatches(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, [query]);
+  return matches;
+};
+
 const PhotoSlides = () => {
   const [active, setActive] = useState(0);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    // Only the desktop panel shows photos; skip the timer on phones and for reduced motion.
-    const desktop = window.matchMedia("(min-width: 1024px)").matches;
     const reduce = window.matchMedia(
       "(prefers-reduced-motion: reduce)",
     ).matches;
-    if (!desktop) return;
 
+    // First photo paints immediately; the rest load after the page settles.
     const wait = setTimeout(() => setReady(true), 1200);
     const id = reduce
       ? null
@@ -231,68 +244,91 @@ const PhotoSlides = () => {
   );
 };
 
-const AuthLayout = ({ title, subtitle, footer, children }) => (
-  <div className="auth-root">
-    {/* Desktop: brand panel */}
-    <aside className="auth-brand auth-side">
-      <PhotoSlides />
-      <div className="flex items-center gap-3 auth-rise" style={{ "--i": 0 }}>
-        <Logo />
-        <span className="text-xl font-bold tracking-tight">RestaurantOS</span>
-      </div>
+const AuthLayout = ({ title, subtitle, footer, children }) => {
+  const isDesktop = useMediaQuery("(min-width: 1024px)");
 
-      <div>
-        <p className="auth-display auth-rise" style={{ "--i": 1 }}>
-          Your restaurant, perfectly in sync.
-        </p>
-        <ul className="auth-features">
-          {FEATURES.map((text, i) => (
-            <li key={text} className="auth-rise" style={{ "--i": 2 + i }}>
-              <Icon name="check" size={18} />
-              {text}
-            </li>
-          ))}
-        </ul>
-      </div>
+  // On phones the top of the page is a dark photo, so tint the status bar to match.
+  // Restores the original colours when leaving the auth screens.
+  useEffect(() => {
+    if (isDesktop) return;
+    const metas = [...document.querySelectorAll('meta[name="theme-color"]')];
+    const prev = metas.map((m) => m.content);
+    metas.forEach((m) => (m.content = "#1c1917"));
+    return () => metas.forEach((m, i) => (m.content = prev[i]));
+  }, [isDesktop]);
 
-      <p className="text-sm" style={{ color: "rgba(255,255,255,0.75)" }}>
-        &copy; 2026 RestaurantOS
-      </p>
-    </aside>
-
-    {/* Mobile: compact brand band */}
-    <header className="auth-brand auth-hero">
-      <div className="flex items-center gap-3">
-        <Logo />
-        <div>
-          <div className="text-xl font-bold leading-tight tracking-tight">
-            RestaurantOS
+  return (
+    <div className="auth-root">
+      {isDesktop ? (
+        /* Desktop: brand panel */
+        <aside className="auth-brand auth-side">
+          <PhotoSlides />
+          <div
+            className="flex items-center gap-3 auth-rise"
+            style={{ "--i": 0 }}
+          >
+            <Logo />
+            <span className="text-xl font-bold tracking-tight">
+              RestaurantOS
+            </span>
           </div>
-          <div className="text-sm" style={{ color: "rgba(255,255,255,0.85)" }}>
-            Run your restaurant with ease
+
+          <div>
+            <p className="auth-display auth-rise" style={{ "--i": 1 }}>
+              Your restaurant, perfectly in sync.
+            </p>
+            <ul className="auth-features">
+              {FEATURES.map((text, i) => (
+                <li key={text} className="auth-rise" style={{ "--i": 2 + i }}>
+                  <Icon name="check" size={18} />
+                  {text}
+                </li>
+              ))}
+            </ul>
           </div>
+
+          <p className="text-sm" style={{ color: "rgba(255,255,255,0.75)" }}>
+            &copy; 2026 RestaurantOS
+          </p>
+        </aside>
+      ) : (
+        /* Mobile: photo hero */
+        <header className="auth-brand auth-hero">
+          <PhotoSlides />
+          <div
+            className="flex items-center gap-3 auth-rise"
+            style={{ "--i": 0 }}
+          >
+            <Logo />
+            <div>
+              <div className="text-xl font-bold leading-tight tracking-tight">
+                RestaurantOS
+              </div>
+              <div className="auth-hero-tag">Run your restaurant with ease</div>
+            </div>
+          </div>
+        </header>
+      )}
+
+      <main className="auth-main">
+        <div className="auth-sheet">
+          <div className="auth-rise" style={{ "--i": 0 }}>
+            <h1 className="auth-title">{title}</h1>
+            <p className="auth-subtitle">{subtitle}</p>
+          </div>
+
+          {children}
+
+          <p
+            className="auth-rise mt-8 text-center text-sm"
+            style={{ "--i": 7, color: "#78716c" }}
+          >
+            {footer}
+          </p>
         </div>
-      </div>
-    </header>
-
-    <main className="auth-main">
-      <div className="auth-sheet">
-        <div className="auth-rise" style={{ "--i": 0 }}>
-          <h1 className="auth-title">{title}</h1>
-          <p className="auth-subtitle">{subtitle}</p>
-        </div>
-
-        {children}
-
-        <p
-          className="auth-rise mt-8 text-center text-sm"
-          style={{ "--i": 7, color: "#78716c" }}
-        >
-          {footer}
-        </p>
-      </div>
-    </main>
-  </div>
-);
+      </main>
+    </div>
+  );
+};
 
 export default AuthLayout;
