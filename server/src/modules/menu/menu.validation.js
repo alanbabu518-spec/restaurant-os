@@ -1,5 +1,13 @@
 import { z } from "zod";
 
+const httpUrl = z
+  .string()
+  .url()
+  .refine(
+    (value) => /^https?:\/\//i.test(value),
+    "URL must start with http:// or https://",
+  );
+
 export const categorySchema = z.object({
   name: z.string().trim().min(2).max(100),
   description: z.string().trim().max(500).optional(),
@@ -11,7 +19,7 @@ export const menuItemSchema = z.object({
   name: z.string().trim().min(2).max(150),
   description: z.string().trim().max(1000).optional(),
   price: z.coerce.number().positive(),
-  imageUrl: z.string().url().optional().or(z.literal("")),
+  imageUrl: httpUrl.optional().or(z.literal("")),
   isAvailable: z.boolean().optional(),
   prepTimeMinutes: z.coerce.number().int().positive().optional(),
   categoryId: z.string().optional().nullable(),

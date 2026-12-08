@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useAuth } from "../../context/AuthContext.jsx";
 import {
   getExpenses,
   createExpense,
@@ -49,6 +50,9 @@ const inputClass =
   "w-full rounded-xl border border-stone-200 bg-white px-3.5 py-3 text-sm text-stone-800 outline-none transition placeholder:text-stone-400 focus:border-orange-400 focus:ring-2 focus:ring-orange-100";
 
 export default function Expenses() {
+  const { user } = useAuth();
+  const canManage = ["OWNER", "MANAGER"].includes(user?.role);
+
   const [expenses, setExpenses] = useState([]);
   const [month, setMonth] = useState(currentMonth());
   const [search, setSearch] = useState("");
@@ -98,8 +102,10 @@ export default function Expenses() {
         expense.title?.toLowerCase().includes(query) ||
         expense.notes?.toLowerCase().includes(query) ||
         expense.recordedBy?.name?.toLowerCase().includes(query);
+
       const matchesCategory =
         categoryFilter === "ALL" || expense.category === categoryFilter;
+
       return matchesSearch && matchesCategory;
     });
   }, [monthExpenses, search, categoryFilter]);
@@ -139,6 +145,8 @@ export default function Expenses() {
   };
 
   const openEdit = (expense) => {
+    if (!canManage) return;
+
     setEditing(expense);
     setForm({
       title: expense.title || "",
@@ -160,6 +168,8 @@ export default function Expenses() {
 
   const handleSubmit = async (event) => {
     event.preventDefault();
+    if (!canManage) return;
+
     try {
       setSaving(true);
       setError("");
@@ -191,6 +201,8 @@ export default function Expenses() {
   };
 
   const handleDelete = async (expense) => {
+    if (!canManage) return;
+
     if (!window.confirm(`Delete "${expense.title}"? This cannot be undone.`))
       return;
 
@@ -219,12 +231,16 @@ export default function Expenses() {
             Track, review and manage your restaurant's operating costs.
           </p>
         </div>
-        <button
-          onClick={openCreate}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-orange-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-orange-700"
-        >
-          <span className="text-lg leading-none">+</span> Add expense
-        </button>
+
+        {canManage && (
+          <button
+            type="button"
+            onClick={openCreate}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-orange-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-orange-700"
+          >
+            <span className="text-lg leading-none">+</span> Add expense
+          </button>
+        )}
       </section>
 
       {error && <Alert type="error" message={error} />}
@@ -237,6 +253,7 @@ export default function Expenses() {
             Showing expense activity for {monthTitle}.
           </p>
         </div>
+
         <input
           type="month"
           value={month}
@@ -252,12 +269,14 @@ export default function Expenses() {
           hint={monthTitle}
           icon="₹"
         />
+
         <SummaryCard
           label="Expense records"
           value={loading ? "—" : monthExpenses.length}
           hint="Transactions this month"
           icon="#"
         />
+
         <SummaryCard
           label="Highest category"
           value={loading ? "—" : categoryTotals[0]?.category || "—"}
@@ -279,6 +298,7 @@ export default function Expenses() {
                 Breakdown of this month's expenses
               </p>
             </div>
+
             <span className="rounded-lg bg-orange-50 px-2.5 py-1.5 text-xs font-semibold text-orange-700">
               {categoryTotals.length} categories
             </span>
@@ -292,6 +312,7 @@ export default function Expenses() {
             <div className="mt-6 space-y-5">
               {categoryTotals.map((item) => {
                 const percentage = total ? (item.amount / total) * 100 : 0;
+
                 return (
                   <div key={item.category}>
                     <div className="mb-2 flex justify-between gap-3 text-sm">
@@ -302,12 +323,14 @@ export default function Expenses() {
                         {currency(item.amount)}
                       </span>
                     </div>
+
                     <div className="h-2 overflow-hidden rounded-full bg-stone-100">
                       <div
                         className="h-full rounded-full bg-orange-500 transition-all"
                         style={{ width: `${percentage}%` }}
                       />
                     </div>
+
                     <p className="mt-1 text-right text-[11px] text-stone-400">
                       {percentage.toFixed(1)}%
                     </p>
@@ -326,7 +349,9 @@ export default function Expenses() {
                 {filteredExpenses.length} matching records
               </p>
             </div>
+
             <button
+              type="button"
               onClick={loadExpenses}
               disabled={loading}
               className="rounded-xl border border-stone-200 px-3 py-2 text-xs font-semibold text-stone-600 transition hover:bg-stone-50 disabled:opacity-50"
@@ -342,6 +367,7 @@ export default function Expenses() {
               placeholder="Search title, notes or staff..."
               className={inputClass}
             />
+
             <select
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value)}
@@ -369,12 +395,14 @@ export default function Expenses() {
                 No expenses found
               </p>
               <p className="mt-1 text-sm text-stone-500">
-                Try changing your filters or add a new expense.
+                {canManage
+                  ? "Try changing your filters or add a new expense."
+                  : "Try changing your filters."}
               </p>
             </div>
           ) : (
             <div className="mt-4 overflow-x-auto">
-              <table className="w-full min-w-[680px] text-left text-sm">
+              <table className="w-full min-w-[600px] text-left text-sm">
                 <thead className="border-y border-stone-100 bg-stone-50 text-[11px] uppercase tracking-wide text-stone-500">
                   <tr>
                     <th className="px-3 py-3 font-semibold">Expense</th>
@@ -383,11 +411,14 @@ export default function Expenses() {
                     <th className="px-3 py-3 text-right font-semibold">
                       Amount
                     </th>
-                    <th className="px-3 py-3 text-right font-semibold">
-                      Actions
-                    </th>
+                    {canManage && (
+                      <th className="px-3 py-3 text-right font-semibold">
+                        Actions
+                      </th>
+                    )}
                   </tr>
                 </thead>
+
                 <tbody className="divide-y divide-stone-100">
                   {filteredExpenses.map((expense) => (
                     <tr
@@ -402,33 +433,42 @@ export default function Expenses() {
                           {expense.recordedBy?.name || expense.notes || "—"}
                         </p>
                       </td>
+
                       <td className="px-3 py-4">
                         <span className="rounded-full bg-orange-50 px-2.5 py-1 text-[11px] font-semibold text-orange-700">
                           {expense.category}
                         </span>
                       </td>
+
                       <td className="whitespace-nowrap px-3 py-4 text-stone-500">
                         {dateLabel(expense.expenseDate)}
                       </td>
+
                       <td className="whitespace-nowrap px-3 py-4 text-right font-semibold text-stone-900">
                         {currency(expense.amount)}
                       </td>
-                      <td className="px-3 py-4">
-                        <div className="flex justify-end gap-2">
-                          <button
-                            onClick={() => openEdit(expense)}
-                            className="rounded-lg border border-stone-200 px-2.5 py-1.5 text-xs font-semibold text-stone-600 hover:border-orange-300 hover:text-orange-700"
-                          >
-                            Edit
-                          </button>
-                          <button
-                            onClick={() => handleDelete(expense)}
-                            className="rounded-lg border border-red-100 px-2.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50"
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      </td>
+
+                      {canManage && (
+                        <td className="px-3 py-4">
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => openEdit(expense)}
+                              className="rounded-lg border border-stone-200 px-2.5 py-1.5 text-xs font-semibold text-stone-600 hover:border-orange-300 hover:text-orange-700"
+                            >
+                              Edit
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(expense)}
+                              className="rounded-lg border border-red-100 px-2.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -438,7 +478,7 @@ export default function Expenses() {
         </div>
       </section>
 
-      {showForm && (
+      {canManage && showForm && (
         <Modal
           title={editing ? "Edit expense" : "Record a new expense"}
           subtitle="Enter the details of this operating expense."
@@ -475,6 +515,7 @@ export default function Expenses() {
                   ))}
                 </select>
               </Field>
+
               <Field label="Amount (₹)">
                 <input
                   required
@@ -526,6 +567,7 @@ export default function Expenses() {
               >
                 Cancel
               </button>
+
               <button
                 type="submit"
                 disabled={saving}
@@ -554,6 +596,7 @@ function SummaryCard({ label, value, hint, icon }) {
           {icon}
         </span>
       </div>
+
       <p className="mt-4 break-words text-2xl font-bold tracking-tight text-stone-900">
         {value}
       </p>
@@ -578,6 +621,7 @@ function Alert({ type, message }) {
     type === "error"
       ? "border-red-200 bg-red-50 text-red-700"
       : "border-emerald-200 bg-emerald-50 text-emerald-700";
+
   return (
     <div className={`rounded-xl border px-4 py-3 text-sm ${styles}`}>
       {message}
@@ -594,6 +638,7 @@ function Modal({ title, subtitle, onClose, children }) {
             <h2 className="text-xl font-bold text-stone-900">{title}</h2>
             <p className="mt-1 text-sm text-stone-500">{subtitle}</p>
           </div>
+
           <button
             type="button"
             onClick={onClose}
@@ -603,6 +648,7 @@ function Modal({ title, subtitle, onClose, children }) {
             ×
           </button>
         </div>
+
         {children}
       </div>
     </div>

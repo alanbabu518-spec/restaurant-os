@@ -1,14 +1,32 @@
 import bcrypt from "bcryptjs";
 import prisma from "../../config/database.js";
 
-// Helper for application errors
-const createError = (message, statusCode) => {
-  const error = new Error(message);
-  error.statusCode = statusCode;
-  return error;
+const createError = (message, statusCode) =>
+  Object.assign(new Error(message), { statusCode });
+
+const safeSelect = {
+  id: true,
+  name: true,
+  email: true,
+  role: true,
+  createdAt: true,
 };
 
-// Create a staff member
+// A Manager may only manage non-manager staff. Only the Owner manages Managers.
+const assertCanManage = (actorRole, target) => {
+  if (actorRole === "MANAGER" && target.role === "MANAGER") {
+    throw createError("Managers cannot modify another manager", 403);
+  }
+};
+
+const findStaff = async (id, restaurantId) => {
+  const staff = await prisma.user.findFirst({
+    where: { id, restaurantId, role: { not: "OWNER" } },
+  });
+  if (!staff) throw createError("Staff member not found", 404);
+  return staff;
+};
+
 export const createStaff = async ({
   name,
   email,
@@ -17,167 +35,81 @@ export const createStaff = async ({
   restaurantId,
   actorRole,
 }) => {
-  // Managers cannot create another manager
   if (actorRole === "MANAGER" && role === "MANAGER") {
     throw createError("Managers cannot create another manager", 403);
   }
 
-  // Check duplicate email
-  const existingUser = await prisma.user.findUnique({
-    where: { email },
-  });
+  const existingUser = await prisma.user.findUnique({ where: { email } });
+  if (existingUser) throw createError("Email is already registered", 409);
 
-  if (existingUser) {
-    throw createError("Email is already registered", 409);
-  }
-
-  // Hash password
   const passwordHash = await bcrypt.hash(password, 12);
 
-  // Create staff member
   return prisma.user.create({
-    data: {
-      name,
-      email,
-      passwordHash,
-      role,
-      restaurantId,
-    },
-    select: {
-      id: true,
-      name: true,
-      email: true,
-      role: true,
-      restaurantId: true,
-      createdAt: true,
-    },
+    data: { name, email, passwordHash, role, restaurantId },
+    select: { ...safeSelect, restaurantId: true },
   });
 };
 
-// Get all staff members in a restaurant
-export const getAllStaff = async (restaurantId) => {
-  return prisma.user.findMany({
-    where: {
-      restaurantId,
-      role: {
-        not: "OWNER",
-      },
-    },
-    select: {
-      id: true,
-      name: true,
-      email: true,
-      role: true,
-      createdAt: true,
-    },
-    orderBy: {
-      createdAt: "desc",
-    },
+export const getAllStaff = (restaurantId) =>
+  prisma.user.findMany({
+    where: { restaurantId, role: { not: "OWNER" } },
+    select: safeSelect,
+    orderBy: { createdAt: "desc" },
   });
-};
 
-// Get one staff member
 export const getStaffById = async (id, restaurantId) => {
-  const staff = await prisma.user.findFirst({
-    where: {
-      id,
-      restaurantId,
-      role: {
-        not: "OWNER",
-      },
-    },
-    select: {
-      id: true,
-      name: true,
-      email: true,
-      role: true,
-      createdAt: true,
-    },
-  });
-
-  if (!staff) {
-    throw createError("Staff member not found", 404);
-  }
-
-  return staff;
+  const staff = await findStaff(id, restaurantId);
+  const { id: sid, name, email, role, createdAt } = staff;
+  return { id: sid, name, email, role, createdAt };
 };
 
-// Update staff member
 export const updateStaff = async (id, restaurantId, data, actorRole) => {
-  const existingStaff = await prisma.user.findFirst({
-    where: {
-      id,
-      restaurantId,
-      role: {
-        not: "OWNER",
-      },
-    },
-  });
+  const existing = await findStaff(id, restaurantId);
 
-  if (!existingStaff) {
-    throw createError("Staff member not found", 404);
-  }
+  assertCanManage(actorRole, existing);
 
-  // Managers cannot promote staff to manager
   if (actorRole === "MANAGER" && data.role === "MANAGER") {
     throw createError("Managers cannot assign the MANAGER role", 403);
   }
 
   const updateData = {};
-
-  if (data.name !== undefined) {
-    updateData.name = data.name;
-  }
-
-  if (data.email !== undefined) {
-    updateData.email = data.email;
-  }
-
-  if (data.role !== undefined) {
-    updateData.role = data.role;
-  }
-
-  if (data.password !== undefined) {
+  if (data.name !== undefined) updateData.name = data.name;
+  if (data.email !== undefined) updateData.email = data.email;
+  if (data.role !== undefined) updateData.role = data.role;
+  if (data.password !== undefined)
     updateData.passwordHash = await bcrypt.hash(data.password, 12);
-  }
 
   return prisma.user.update({
     where: { id },
     data: updateData,
-    select: {
-      id: true,
-      name: true,
-      email: true,
-      role: true,
-      restaurantId: true,
-      updatedAt: true,
-    },
+    select: { ...safeSelect, restaurantId: true, updatedAt: true },
   });
 };
 
-// Delete staff member
-export const deleteStaff = async (id, restaurantId, currentUserId) => {
-  if (id === currentUserId) {
+export const deleteStaff = async (
+  id,
+  restaurantId,
+  currentUserId,
+  actorRole,
+) => {
+  if (id === currentUserId)
     throw createError("You cannot delete your own account", 403);
+
+  const existing = await findStaff(id, restaurantId);
+  assertCanManage(actorRole, existing);
+
+  try {
+    await prisma.user.delete({ where: { id } });
+  } catch (error) {
+    // Staff who created orders/purchases are referenced by those records
+    if (error.code === "P2003") {
+      throw createError(
+        "This staff member has order or purchase history and cannot be deleted",
+        409,
+      );
+    }
+    throw error;
   }
-
-  const existingStaff = await prisma.user.findFirst({
-    where: {
-      id,
-      restaurantId,
-      role: {
-        not: "OWNER",
-      },
-    },
-  });
-
-  if (!existingStaff) {
-    throw createError("Staff member not found", 404);
-  }
-
-  await prisma.user.delete({
-    where: { id },
-  });
 
   return { message: "Staff member deleted successfully" };
 };

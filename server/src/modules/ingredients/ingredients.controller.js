@@ -43,6 +43,7 @@ export const adjustStock = handle(async (req) => ({
     req.user.restaurantId,
     req.params.id,
     req.body,
+    req.user.role,
   ),
 }));
 

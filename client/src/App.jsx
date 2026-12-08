@@ -1,44 +1,97 @@
-import { Routes, Route, Navigate } from "react-router-dom";
+import { Routes, Route } from "react-router-dom";
 
 import Login from "./pages/Login.jsx";
 import Register from "./pages/Register.jsx";
-import Staff from "./pages/Staff.jsx";
 
 import ProtectedRoute from "./components/ProtectedRoute.jsx";
-import { useAuth } from "./context/AuthContext.jsx";
+import HomeRedirect from "./components/HomeRedirect.jsx";
+import DashboardLayout from "./components/DashboardLayout.jsx";
 
-const Dashboard = () => {
-  const { user, logout } = useAuth();
+import Dashboard from "./pages/Dashboard.jsx";
+import Staff from "./pages/operations/Staff.jsx";
+import Tables from "./pages/operations/Tables.jsx";
+import Orders from "./pages/operations/Orders.jsx";
+import Menu from "./pages/operations/Menu.jsx";
+import Recipes from "./pages/operations/Recipes.jsx";
+import Ingredients from "./pages/operations/Ingredients.jsx";
+import Suppliers from "./pages/operations/Suppliers.jsx";
 
-  return (
-    <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center gap-4">
-      <h1 className="text-3xl font-bold">RestaurantOS Dashboard</h1>
+import Products from "./pages/inventory/Products.jsx";
+import Categories from "./pages/inventory/Categories.jsx";
+import Warehouses from "./pages/inventory/Warehouses.jsx";
+import StockManagement from "./pages/inventory/StockManagement.jsx";
+import PurchaseOrders from "./pages/inventory/PurchaseOrders.jsx";
 
-      <p>Welcome, {user?.name}</p>
+import Expenses from "./pages/finance/Expenses.jsx";
+import SupplierInvoices from "./pages/finance/SupplierInvoices.jsx";
 
-      <button
-        onClick={logout}
-        className="bg-red-500 hover:bg-red-600 px-5 py-2 rounded-lg"
-      >
-        Logout
-      </button>
-    </div>
-  );
-};
+const MGMT = ["OWNER", "MANAGER"];
 
 const App = () => {
   return (
     <Routes>
+      {/* Public routes */}
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
 
+      {/* Authenticated routes */}
       <Route element={<ProtectedRoute />}>
-        <Route path="/dashboard" element={<Dashboard />} />
-        <Route path="/staff" element={<Staff />} />
+        <Route element={<DashboardLayout />}>
+          {/* Management access */}
+          <Route element={<ProtectedRoute roles={MGMT} />}>
+            <Route path="/dashboard" element={<Dashboard />} />
+            <Route path="/staff" element={<Staff />} />
+            <Route path="/suppliers" element={<Suppliers />} />
+            <Route path="/invoices" element={<SupplierInvoices />} />
+            <Route path="/inventory/categories" element={<Categories />} />
+            <Route path="/inventory/warehouses" element={<Warehouses />} />
+            <Route
+              path="/inventory/purchase-orders"
+              element={<PurchaseOrders />}
+            />
+          </Route>
+
+          {/* Management and kitchen access */}
+          <Route
+            element={<ProtectedRoute roles={["OWNER", "MANAGER", "CHEF"]} />}
+          >
+            <Route path="/recipes" element={<Recipes />} />
+            <Route path="/ingredients" element={<Ingredients />} />
+            <Route path="/inventory/products" element={<Products />} />
+            <Route path="/inventory/stock" element={<StockManagement />} />
+          </Route>
+
+          {/* Management and waiter access */}
+          <Route
+            element={<ProtectedRoute roles={["OWNER", "MANAGER", "WAITER"]} />}
+          >
+            <Route path="/tables" element={<Tables />} />
+          </Route>
+
+          {/* Management, kitchen and waiter access */}
+          <Route
+            element={
+              <ProtectedRoute roles={["OWNER", "MANAGER", "CHEF", "WAITER"]} />
+            }
+          >
+            <Route path="/menu" element={<Menu />} />
+          </Route>
+
+          {/* Management and cashier access */}
+          <Route
+            element={<ProtectedRoute roles={["OWNER", "MANAGER", "CASHIER"]} />}
+          >
+            <Route path="/expenses" element={<Expenses />} />
+          </Route>
+
+          {/* All authenticated roles */}
+          <Route path="/orders" element={<Orders />} />
+        </Route>
       </Route>
 
-      <Route path="/" element={<Navigate to="/dashboard" replace />} />
-      <Route path="*" element={<Navigate to="/dashboard" replace />} />
+      {/* Default routes */}
+      <Route path="/" element={<HomeRedirect />} />
+      <Route path="*" element={<HomeRedirect />} />
     </Routes>
   );
 };

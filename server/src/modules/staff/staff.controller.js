@@ -80,12 +80,10 @@ export const deleteStaffController = async (req, res, next) => {
       req.params.id,
       req.user.restaurantId,
       req.user.id,
+      req.user.role,
     );
 
-    return res.status(200).json({
-      success: true,
-      ...result,
-    });
+    return res.status(200).json({ success: true, ...result });
   } catch (error) {
     next(error);
   }

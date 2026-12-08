@@ -1,10 +1,9 @@
 @import "tailwindcss";
 
-/* Paste at the BOTTOM of src/index.css, after the Tailwind lines */
-
 html {
-  -webkit-tap-highlight-color: transparent; /* no grey flash on tap; :active states replace it */
+  -webkit-tap-highlight-color: transparent; /* no grey flash; :active states replace it */
   -webkit-text-size-adjust: 100%; /* no font inflation in landscape */
+  overscroll-behavior-y: none;
 }
 
 body {
@@ -56,29 +55,7 @@ a,
   box-shadow: 0 0 0 3px rgb(249 115 22 / 10%);
 }
 
-/* ============ Mobile-native baseline ============ */
-html {
-  -webkit-tap-highlight-color: transparent; /* no grey flash; :active below replaces it */
-  -webkit-text-size-adjust: 100%;
-  overscroll-behavior-y: none;
-}
-
-.auth-input {
-  font-size: 16px; /* anything smaller makes iOS zoom the page on focus */
-}
-
-.auth-btn,
-.auth-eye,
-.auth-link {
-  touch-action: manipulation; /* no double-tap-zoom delay */
-}
-.auth-btn,
-.auth-eye {
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none; /* long-press never selects the label */
-}
-
+/* ============ Auth: mobile-native baseline ============ */
 .auth-btn {
   transition:
     transform 120ms cubic-bezier(0.23, 1, 0.32, 1),
@@ -97,14 +74,14 @@ html {
   }
 }
 
-/* Hover only where hover exists (move your existing :hover rules in here too) */
+/* Hover only where hover exists (move any other :hover rules in here too) */
 @media (hover: hover) and (pointer: fine) {
   .auth-btn:hover:not(:disabled) {
     filter: brightness(1.05);
   }
 }
 
-/* ============ Mobile layout ============ */
+/* ============ Auth: mobile layout ============ */
 @media (max-width: 1023.98px) {
   .auth-root {
     display: flex;
@@ -113,15 +90,16 @@ html {
     background: #fff;
   }
 
-  /* Photo hero */
+  /* Photo hero: brand sits top-left */
   .auth-hero {
     position: relative;
     isolation: isolate;
     overflow: hidden;
     display: flex;
-    align-items: flex-end;
-    min-height: clamp(220px, 34svh, 300px);
-    padding: calc(1.25rem + env(safe-area-inset-top, 0px))
+    align-items: flex-start;
+    justify-content: flex-start;
+    min-height: clamp(200px, 30svh, 280px);
+    padding: calc(1rem + env(safe-area-inset-top, 0px))
       calc(1.25rem + env(safe-area-inset-right, 0px)) 3.25rem
       calc(1.25rem + env(safe-area-inset-left, 0px));
     color: #fff;
@@ -141,7 +119,7 @@ html {
   .auth-hero .auth-photo.is-active {
     opacity: 1;
   }
-  /* Scrim: keeps the white logo and text legible on any photo */
+  /* Scrim: darkest at the top, behind the logo and text */
   .auth-hero::after {
     content: "";
     position: absolute;
@@ -149,9 +127,9 @@ html {
     z-index: -1;
     background: linear-gradient(
       180deg,
-      rgba(12, 10, 9, 0.45) 0%,
-      rgba(12, 10, 9, 0.15) 45%,
-      rgba(12, 10, 9, 0.7) 100%
+      rgba(12, 10, 9, 0.65) 0%,
+      rgba(12, 10, 9, 0.25) 45%,
+      rgba(12, 10, 9, 0.1) 100%
     );
   }
   .auth-hero-tag {

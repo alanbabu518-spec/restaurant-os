@@ -4,10 +4,6 @@ import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { Icon } from "./Icon.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 
-/* ------------------------------------------------------------------ */
-/* Helpers                                                             */
-/* ------------------------------------------------------------------ */
-
 const displayName = (user) =>
   user?.name ||
   user?.fullName ||
@@ -29,15 +25,10 @@ const initials = (name = "") =>
     .map((part) => part[0].toUpperCase())
     .join("") || "U";
 
-/* ------------------------------------------------------------------ */
-/* Navigation                                                          */
-/* ------------------------------------------------------------------ */
+const MGMT = ["owner", "manager"];
 
 const BUILT = new Set([
   "/dashboard",
-
-  // Restaurant Operations
-  "/restaurant-operations",
   "/tables",
   "/orders",
   "/menu",
@@ -45,20 +36,14 @@ const BUILT = new Set([
   "/ingredients",
   "/suppliers",
   "/staff",
-
-  // Inventory Management
   "/inventory/products",
   "/inventory/categories",
   "/inventory/warehouses",
   "/inventory/stock",
   "/inventory/purchase-orders",
-
-  // Finance
   "/expenses",
   "/invoices",
 ]);
-
-const MGMT = ["owner", "manager"];
 
 const HOME = {
   to: "/dashboard",
@@ -101,18 +86,8 @@ const NAV = [
         icon: "leaf",
         roles: ["owner", "manager", "chef"],
       },
-      {
-        to: "/suppliers",
-        text: "Suppliers",
-        icon: "truck",
-        roles: ["owner", "manager"],
-      },
-      {
-        to: "/staff",
-        text: "Staff",
-        icon: "users",
-        roles: MGMT,
-      },
+      { to: "/suppliers", text: "Suppliers", icon: "truck", roles: MGMT },
+      { to: "/staff", text: "Staff", icon: "users", roles: MGMT },
     ],
   },
   {
@@ -169,19 +144,14 @@ const NAV = [
         to: "/invoices",
         text: "Supplier invoices",
         icon: "invoice",
-        roles: ["owner", "manager", "cashier"],
+        roles: MGMT,
       },
     ],
   },
   {
     label: "Intelligence",
     items: [
-      {
-        to: "/ai/insights",
-        text: "AI insights",
-        icon: "sparkle",
-        roles: MGMT,
-      },
+      { to: "/ai/insights", text: "AI insights", icon: "sparkle", roles: MGMT },
       {
         to: "/activity",
         text: "Activity log",
@@ -195,15 +165,10 @@ const NAV = [
 const matches = (pathname, to) =>
   pathname === to || pathname.startsWith(`${to}/`);
 
-/* ------------------------------------------------------------------ */
-/* Sidebar navigation item                                             */
-/* ------------------------------------------------------------------ */
-
 function NavItem({ item, collapsed, onNavigate, focusable = true }) {
   const base = `relative flex min-h-10 items-center rounded-lg text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-orange-400 ${
     collapsed ? "justify-center" : "gap-3 px-3"
   }`;
-
   const iconClass = "h-[18px] w-[18px] shrink-0";
 
   if (!BUILT.has(item.to)) {
@@ -214,7 +179,6 @@ function NavItem({ item, collapsed, onNavigate, focusable = true }) {
         className={`${base} cursor-not-allowed text-stone-600`}
       >
         <Icon name={item.icon} className={iconClass} />
-
         {!collapsed && (
           <>
             <span className="flex-1 truncate">{item.text}</span>
@@ -247,22 +211,16 @@ function NavItem({ item, collapsed, onNavigate, focusable = true }) {
           {isActive && (
             <span className="absolute -left-3 inset-y-2 w-[3px] rounded-r-full bg-orange-500" />
           )}
-
           <Icon
             name={item.icon}
             className={`${iconClass} ${isActive ? "text-orange-400" : ""}`}
           />
-
           {!collapsed && <span className="truncate">{item.text}</span>}
         </>
       )}
     </NavLink>
   );
 }
-
-/* ------------------------------------------------------------------ */
-/* Sidebar                                                             */
-/* ------------------------------------------------------------------ */
 
 function Sidebar({
   groups,
@@ -274,10 +232,8 @@ function Sidebar({
   onLogout,
 }) {
   const { pathname } = useLocation();
-
   const name = displayName(user);
   const role = roleName(user);
-
   const activeGroup = groups.find((group) =>
     group.items.some((item) => matches(pathname, item.to)),
   );
@@ -296,11 +252,10 @@ function Sidebar({
     }
   }, [activeGroup]);
 
-  const showHome = !role || HOME.roles.includes(role);
+  const showHome = HOME.roles.includes(role);
 
   return (
     <div className="flex h-full flex-col bg-stone-950 text-stone-300">
-      {/* Brand */}
       <div
         className={`flex h-16 shrink-0 items-center border-b border-white/5 ${
           collapsed ? "justify-center" : "gap-3 px-5"
@@ -309,7 +264,6 @@ function Sidebar({
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-orange-400 to-orange-600 text-white shadow-lg shadow-orange-950/50">
           <Icon name="utensils" className="h-5 w-5" />
         </span>
-
         {!collapsed && (
           <div className="min-w-0 flex-1 leading-tight">
             <p className="truncate text-[15px] font-semibold text-white">
@@ -320,7 +274,6 @@ function Sidebar({
             </p>
           </div>
         )}
-
         {onClose && (
           <button
             type="button"
@@ -333,7 +286,6 @@ function Sidebar({
         )}
       </div>
 
-      {/* Navigation */}
       <nav
         aria-label="Main"
         className="flex-1 overflow-y-auto overscroll-contain px-3 py-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -362,7 +314,6 @@ function Sidebar({
           <div className="mt-3 space-y-1">
             {groups.map((group) => {
               const isOpen = !!open[group.label];
-
               return (
                 <div key={group.label}>
                   <button
@@ -377,7 +328,6 @@ function Sidebar({
                     className="flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-[15px] font-semibold text-stone-200 transition-colors hover:text-white active:bg-white/5"
                   >
                     {group.label}
-
                     <Icon
                       name="chevron"
                       className={`h-4 w-4 text-stone-500 transition-transform duration-200 ${
@@ -411,7 +361,6 @@ function Sidebar({
         )}
       </nav>
 
-      {/* Account footer */}
       <div className="shrink-0 space-y-2 border-t border-white/5 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]">
         {onToggle && (
           <button
@@ -426,7 +375,6 @@ function Sidebar({
               name={collapsed ? "chevronsRight" : "chevronsLeft"}
               className="h-[18px] w-[18px] shrink-0"
             />
-
             {!collapsed && "Collapse"}
           </button>
         )}
@@ -446,7 +394,6 @@ function Sidebar({
           {!collapsed && (
             <div className="min-w-0 flex-1 leading-tight">
               <p className="truncate text-sm font-medium text-white">{name}</p>
-
               {role && (
                 <p className="truncate text-xs capitalize text-stone-500">
                   {role}
@@ -470,16 +417,10 @@ function Sidebar({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Dashboard layout                                                    */
-/* ------------------------------------------------------------------ */
-
 export default function DashboardLayout() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
-
   const { user, logout: logoutUser } = useAuth();
-
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   const [collapsed, setCollapsed] = useState(() => {
@@ -496,7 +437,7 @@ export default function DashboardLayout() {
     () =>
       NAV.map((group) => ({
         ...group,
-        items: group.items.filter((item) => !role || item.roles.includes(role)),
+        items: group.items.filter((item) => item.roles.includes(role)),
       })).filter((group) => group.items.length),
     [role],
   );
@@ -514,20 +455,17 @@ export default function DashboardLayout() {
         }
       }
     }
-
     return best;
   }, [pathname]);
 
   const toggleCollapsed = () => {
     setCollapsed((previous) => {
       const next = !previous;
-
       try {
         localStorage.setItem("sidebar-collapsed", next ? "1" : "0");
       } catch {
         // Sidebar still works for the current session.
       }
-
       return next;
     });
   };
@@ -546,7 +484,6 @@ export default function DashboardLayout() {
 
   useEffect(() => {
     document.body.style.overflow = drawerOpen ? "hidden" : "";
-
     return () => {
       document.body.style.overflow = "";
     };
@@ -556,21 +493,15 @@ export default function DashboardLayout() {
     if (!drawerOpen) return;
 
     const onKey = (event) => {
-      if (event.key === "Escape") {
-        setDrawerOpen(false);
-      }
+      if (event.key === "Escape") setDrawerOpen(false);
     };
 
     document.addEventListener("keydown", onKey);
-
-    return () => {
-      document.removeEventListener("keydown", onKey);
-    };
+    return () => document.removeEventListener("keydown", onKey);
   }, [drawerOpen]);
 
   return (
     <div className="min-h-screen bg-[#faf8f5]">
-      {/* Desktop sidebar */}
       <aside
         className={`fixed inset-y-0 left-0 z-30 hidden transition-[width] duration-200 lg:block ${
           collapsed ? "w-[72px]" : "w-64"
@@ -585,7 +516,6 @@ export default function DashboardLayout() {
         />
       </aside>
 
-      {/* Mobile drawer */}
       <div
         className={`fixed inset-0 z-40 lg:hidden ${
           drawerOpen ? "visible" : "invisible transition-[visibility] delay-300"
@@ -597,7 +527,6 @@ export default function DashboardLayout() {
             drawerOpen ? "opacity-100" : "opacity-0"
           }`}
         />
-
         <aside
           role="dialog"
           aria-modal="true"
@@ -616,13 +545,11 @@ export default function DashboardLayout() {
         </aside>
       </div>
 
-      {/* Main content */}
       <div
         className={`transition-[padding-left] duration-200 ${
           collapsed ? "lg:pl-[72px]" : "lg:pl-64"
         }`}
       >
-        {/* Top bar */}
         <header className="sticky top-0 z-20 flex h-[calc(4rem+env(safe-area-inset-top,0px))] items-center gap-3 border-b border-stone-200/70 bg-white/80 px-4 pt-[env(safe-area-inset-top,0px)] backdrop-blur-xl sm:px-6 lg:px-8">
           <button
             type="button"
@@ -639,26 +566,12 @@ export default function DashboardLayout() {
                 {current.group.label}
               </p>
             )}
-
             <h1 className="truncate text-base font-semibold text-stone-900">
               {current?.item.text || "RestaurantOS"}
             </h1>
           </div>
 
-          <div className="relative ml-auto hidden w-full max-w-sm md:block">
-            <Icon
-              name="search"
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400"
-            />
-
-            <input
-              type="search"
-              placeholder="Search orders, tables, ingredients"
-              className="w-full rounded-xl border border-stone-200 bg-stone-50 py-2 pl-9 pr-3 text-sm text-stone-800 outline-none placeholder:text-stone-400 focus:border-orange-400 focus:bg-white focus:ring-2 focus:ring-orange-100 [@media(pointer:coarse)]:text-base"
-            />
-          </div>
-
-          <span className="ml-auto flex h-9 w-9 items-center justify-center rounded-full bg-orange-500 text-sm font-semibold text-white md:hidden">
+          <span className="ml-auto flex h-9 w-9 items-center justify-center rounded-full bg-orange-500 text-sm font-semibold text-white">
             {initials(displayName(user))}
           </span>
         </header>

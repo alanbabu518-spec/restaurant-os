@@ -8,7 +8,17 @@ export const createPurchaseSchema = z
     invoiceNumber: z.string().trim().max(100).nullable().optional(),
     invoiceDate: z.coerce.date().nullable().optional(),
     dueDate: z.coerce.date().nullable().optional(),
-    invoiceDocumentUrl: z.string().url().max(1000).nullable().optional(),
+    // replace:  invoiceDocumentUrl: z.string().url().max(1000).nullable().optional(),
+    invoiceDocumentUrl: z
+      .string()
+      .url()
+      .max(1000)
+      .refine(
+        (v) => /^https?:\/\//i.test(v),
+        "URL must start with http:// or https://",
+      )
+      .nullable()
+      .optional(),
 
     notes: z.string().trim().max(500).nullable().optional(),
 

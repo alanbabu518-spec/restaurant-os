@@ -15,10 +15,15 @@ export const warehouseSchema = z.object({
 
 export const updateWarehouseSchema = warehouseSchema.partial();
 
-export const stockMovementSchema = z.object({
-  ingredientId: z.string().uuid(),
-  warehouseId: z.string().uuid(),
-  type: z.enum(["PURCHASE", "USAGE", "ADJUSTMENT", "WASTE", "RETURN"]),
-  quantity: z.coerce.number().positive(),
-  notes: z.string().trim().max(500).optional(),
-});
+export const stockMovementSchema = z
+  .object({
+    ingredientId: z.string().uuid(),
+    warehouseId: z.string().uuid(),
+    type: z.enum(["PURCHASE", "USAGE", "ADJUSTMENT", "WASTE", "RETURN"]),
+    quantity: z.coerce.number().min(0),
+    notes: z.string().trim().max(500).optional(),
+  })
+  .refine((data) => data.type === "ADJUSTMENT" || data.quantity > 0, {
+    message: "Quantity must be greater than zero",
+    path: ["quantity"],
+  });

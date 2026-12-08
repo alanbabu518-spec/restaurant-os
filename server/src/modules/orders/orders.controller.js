@@ -3,7 +3,6 @@ import * as service from "./orders.service.js";
 const handle = (fn) => async (req, res, next) => {
   try {
     const result = await fn(req);
-
     res.status(result.status || 200).json({
       success: true,
       message: result.message,
@@ -25,7 +24,12 @@ export const getOrderById = handle(async (req) => ({
 export const createOrder = handle(async (req) => ({
   status: 201,
   message: "Order created successfully",
-  data: await service.createOrder(req.user.restaurantId, req.user.id, req.body),
+  data: await service.createOrder(
+    req.user.restaurantId,
+    req.user.id,
+    req.user.role,
+    req.body,
+  ),
 }));
 
 export const updateOrderStatus = handle(async (req) => ({
@@ -34,6 +38,7 @@ export const updateOrderStatus = handle(async (req) => ({
     req.user.restaurantId,
     req.params.id,
     req.body.status,
+    req.user.role,
   ),
 }));
 

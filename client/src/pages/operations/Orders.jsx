@@ -23,7 +23,6 @@ const paymentStatuses = ["PENDING", "PAID", "PARTIALLY_PAID", "REFUNDED"];
 const emptyForm = {
   tableId: "",
   notes: "",
-  taxAmount: "0",
   discountAmount: "0",
   items: [{ menuItemId: "", quantity: "1", specialInstructions: "" }],
 };
@@ -51,12 +50,54 @@ const statusStyle = (status) => {
   return styles[status] || "bg-stone-100 text-stone-700";
 };
 
+const nextStatuses = (order, role) => {
+  const currentStatus = order.status;
+
+  if (["OWNER", "MANAGER"].includes(role)) {
+    const transitions = {
+      CONFIRMED: ["PREPARING", "CANCELLED"],
+      PREPARING: ["READY", "CANCELLED"],
+      READY: ["SERVED", "CANCELLED"],
+      SERVED: [
+        ...(order.paymentStatus === "PAID" ? ["COMPLETED"] : []),
+        "CANCELLED",
+      ],
+    };
+
+    return transitions[currentStatus] || [];
+  }
+
+  if (role === "CHEF") {
+    const transitions = {
+      CONFIRMED: ["PREPARING"],
+      PREPARING: ["READY"],
+    };
+
+    return transitions[currentStatus] || [];
+  }
+
+  if (role === "WAITER" && currentStatus === "READY") {
+    return ["SERVED"];
+  }
+
+  if (
+    role === "CASHIER" &&
+    currentStatus === "SERVED" &&
+    order.paymentStatus === "PAID"
+  ) {
+    return ["COMPLETED"];
+  }
+
+  return [];
+};
+
 export default function Orders() {
   const { user } = useAuth();
 
-  const canCreate = ["OWNER", "MANAGER", "WAITER"].includes(user?.role);
-  const canUpdateStatus = ["OWNER", "MANAGER", "CHEF"].includes(user?.role);
-  const canUpdatePayment = ["OWNER", "MANAGER", "CASHIER"].includes(user?.role);
+  const role = user?.role;
+  const canCreate = ["OWNER", "MANAGER", "WAITER"].includes(role);
+  const canUpdatePayment = ["OWNER", "MANAGER", "CASHIER"].includes(role);
+  const canDiscount = ["OWNER", "MANAGER"].includes(role);
 
   const [orders, setOrders] = useState([]);
   const [menuItems, setMenuItems] = useState([]);
@@ -173,8 +214,7 @@ export default function Orders() {
       const payload = {
         tableId: form.tableId || null,
         notes: form.notes.trim(),
-        taxAmount: Number(form.taxAmount),
-        discountAmount: Number(form.discountAmount),
+        discountAmount: canDiscount ? Number(form.discountAmount) : 0,
         items: form.items.map((item) => ({
           menuItemId: item.menuItemId,
           quantity: Number(item.quantity),
@@ -197,6 +237,16 @@ export default function Orders() {
   const changeStatus = async (order, status) => {
     setError("");
     setSuccess("");
+
+    if (!nextStatuses(order, role).includes(status)) {
+      setError("You are not allowed to make this status change.");
+      return;
+    }
+
+    if (status === "COMPLETED" && order.paymentStatus !== "PAID") {
+      setError("Payment must be marked as PAID before completing the order.");
+      return;
+    }
 
     try {
       await updateOrderStatus(order.id, status);
@@ -346,35 +396,22 @@ export default function Orders() {
                 </select>
               </label>
 
-              <label className="text-sm font-medium text-stone-700">
-                Tax amount
-                <input
-                  required
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={form.taxAmount}
-                  onChange={(e) =>
-                    setForm({ ...form, taxAmount: e.target.value })
-                  }
-                  className="mt-1.5 w-full rounded-xl border border-stone-200 px-3 py-3 font-normal outline-none focus:border-orange-400"
-                />
-              </label>
-
-              <label className="text-sm font-medium text-stone-700">
-                Discount amount
-                <input
-                  required
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={form.discountAmount}
-                  onChange={(e) =>
-                    setForm({ ...form, discountAmount: e.target.value })
-                  }
-                  className="mt-1.5 w-full rounded-xl border border-stone-200 px-3 py-3 font-normal outline-none focus:border-orange-400"
-                />
-              </label>
+              {canDiscount && (
+                <label className="text-sm font-medium text-stone-700">
+                  Discount amount
+                  <input
+                    required
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={form.discountAmount}
+                    onChange={(e) =>
+                      setForm({ ...form, discountAmount: e.target.value })
+                    }
+                    className="mt-1.5 w-full rounded-xl border border-stone-200 px-3 py-3 font-normal outline-none focus:border-orange-400"
+                  />
+                </label>
+              )}
 
               <label className="text-sm font-medium text-stone-700">
                 Order notes
@@ -552,113 +589,118 @@ export default function Orders() {
           </div>
         ) : (
           <div className="divide-y divide-stone-100">
-            {filteredOrders.map((order) => (
-              <article key={order.id} className="space-y-4 p-5">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <h3 className="font-bold text-stone-900">
-                      {order.orderNumber}
-                    </h3>
-                    <p className="mt-1 text-xs text-stone-500">
-                      {new Date(order.createdAt).toLocaleString()}
-                    </p>
-                    <p className="mt-1 text-sm text-stone-500">
-                      Table: {order.table?.tableNumber || "Takeaway"} · Created
-                      by: {order.createdBy?.name || "Staff"}
-                    </p>
-                  </div>
+            {filteredOrders.map((order) => {
+              const availableNextStatuses = nextStatuses(order, role);
 
-                  <div className="text-right">
-                    <p className="text-xl font-bold text-stone-900">
-                      {currency(order.totalAmount)}
-                    </p>
-                    <div className="mt-2 flex flex-wrap justify-end gap-2">
-                      <span
-                        className={`rounded-full px-2.5 py-1 text-xs font-medium ${statusStyle(order.status)}`}
-                      >
-                        {order.status.replaceAll("_", " ")}
-                      </span>
-                      <span
-                        className={`rounded-full px-2.5 py-1 text-xs font-medium ${statusStyle(order.paymentStatus)}`}
-                      >
-                        {order.paymentStatus.replaceAll("_", " ")}
-                      </span>
+              return (
+                <article key={order.id} className="space-y-4 p-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h3 className="font-bold text-stone-900">
+                        {order.orderNumber}
+                      </h3>
+                      <p className="mt-1 text-xs text-stone-500">
+                        {new Date(order.createdAt).toLocaleString()}
+                      </p>
+                      <p className="mt-1 text-sm text-stone-500">
+                        Table: {order.table?.tableNumber || "Takeaway"} ·
+                        Created by: {order.createdBy?.name || "Staff"}
+                      </p>
+                    </div>
+
+                    <div className="text-right">
+                      <p className="text-xl font-bold text-stone-900">
+                        {currency(order.totalAmount)}
+                      </p>
+                      <div className="mt-2 flex flex-wrap justify-end gap-2">
+                        <span
+                          className={`rounded-full px-2.5 py-1 text-xs font-medium ${statusStyle(order.status)}`}
+                        >
+                          {order.status.replaceAll("_", " ")}
+                        </span>
+                        <span
+                          className={`rounded-full px-2.5 py-1 text-xs font-medium ${statusStyle(order.paymentStatus)}`}
+                        >
+                          {order.paymentStatus.replaceAll("_", " ")}
+                        </span>
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                {/* Items */}
-                <div className="border-t border-stone-100 pt-3">
-                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-stone-500">
-                    Order items
-                  </p>
+                  {/* Items */}
+                  <div className="border-t border-stone-100 pt-3">
+                    <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-stone-500">
+                      Order items
+                    </p>
 
-                  {order.items?.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex flex-wrap justify-between gap-2 py-1.5 text-sm"
-                    >
-                      <span className="text-stone-700">
-                        {item.menuItem?.name || "Menu item"} × {item.quantity}
-                        {item.specialInstructions && (
-                          <span className="block text-xs text-stone-500">
-                            {item.specialInstructions}
-                          </span>
-                        )}
-                      </span>
-                      <span className="font-medium text-stone-900">
-                        {currency(item.lineTotal)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Totals and actions */}
-                <div className="flex flex-col justify-between gap-3 border-t border-stone-100 pt-3 sm:flex-row sm:items-center">
-                  <div className="text-xs text-stone-500">
-                    Subtotal: {currency(order.subtotal)} · Tax:{" "}
-                    {currency(order.taxAmount)} · Discount:{" "}
-                    {currency(order.discountAmount)}
+                    {order.items?.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex flex-wrap justify-between gap-2 py-1.5 text-sm"
+                      >
+                        <span className="text-stone-700">
+                          {item.menuItem?.name || "Menu item"} × {item.quantity}
+                          {item.specialInstructions && (
+                            <span className="block text-xs text-stone-500">
+                              {item.specialInstructions}
+                            </span>
+                          )}
+                        </span>
+                        <span className="font-medium text-stone-900">
+                          {currency(item.lineTotal)}
+                        </span>
+                      </div>
+                    ))}
                   </div>
 
-                  <div className="flex flex-wrap gap-2">
-                    {canUpdateStatus &&
-                      !["COMPLETED", "CANCELLED"].includes(order.status) && (
+                  {/* Totals and actions */}
+                  <div className="flex flex-col justify-between gap-3 border-t border-stone-100 pt-3 sm:flex-row sm:items-center">
+                    <div className="text-xs text-stone-500">
+                      Subtotal: {currency(order.subtotal)} · Tax:{" "}
+                      {currency(order.taxAmount)} · Discount:{" "}
+                      {currency(order.discountAmount)}
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      {availableNextStatuses.length > 0 && (
                         <select
-                          value={order.status}
-                          onChange={(e) => changeStatus(order, e.target.value)}
+                          value=""
+                          onChange={(e) => {
+                            if (e.target.value) {
+                              changeStatus(order, e.target.value);
+                            }
+                          }}
                           aria-label={`Update status for ${order.orderNumber}`}
                           className="rounded-lg border border-stone-200 bg-white px-3 py-2 text-xs outline-none focus:border-orange-400"
                         >
-                          <option value={order.status}>{order.status}</option>
-                          {orderStatuses
-                            .filter((status) => status !== order.status)
-                            .map((status) => (
-                              <option key={status} value={status}>
-                                {status}
-                              </option>
-                            ))}
+                          <option value="">Update status</option>
+                          {availableNextStatuses.map((status) => (
+                            <option key={status} value={status}>
+                              {status.replaceAll("_", " ")}
+                            </option>
+                          ))}
                         </select>
                       )}
 
-                    {canUpdatePayment && (
-                      <select
-                        value={order.paymentStatus}
-                        onChange={(e) => changePayment(order, e.target.value)}
-                        aria-label={`Update payment for ${order.orderNumber}`}
-                        className="rounded-lg border border-stone-200 bg-white px-3 py-2 text-xs outline-none focus:border-orange-400"
-                      >
-                        {paymentStatuses.map((status) => (
-                          <option key={status} value={status}>
-                            {status.replaceAll("_", " ")}
-                          </option>
-                        ))}
-                      </select>
-                    )}
+                      {canUpdatePayment && (
+                        <select
+                          value={order.paymentStatus}
+                          onChange={(e) => changePayment(order, e.target.value)}
+                          aria-label={`Update payment for ${order.orderNumber}`}
+                          className="rounded-lg border border-stone-200 bg-white px-3 py-2 text-xs outline-none focus:border-orange-400"
+                        >
+                          {paymentStatuses.map((status) => (
+                            <option key={status} value={status}>
+                              {status.replaceAll("_", " ")}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
                   </div>
-                </div>
-              </article>
-            ))}
+                </article>
+              );
+            })}
           </div>
         )}
       </section>

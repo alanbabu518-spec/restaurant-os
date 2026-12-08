@@ -1,13 +1,8 @@
 import prisma from "../../config/database.js";
-
-const notFound = (message) =>
-  Object.assign(new Error(message), { statusCode: 404 });
-
-const badRequest = (message) =>
-  Object.assign(new Error(message), { statusCode: 400 });
-
-const conflict = (message) =>
-  Object.assign(new Error(message), { statusCode: 409 });
+import { serializable } from "../../utils/transaction.js";
+import { documentNumber } from "../../utils/documentNumber.js";
+import { httpError } from "../../utils/errors.js";
+import { changeStock } from "../../utils/stock.js";
 
 const includeOrder = {
   supplier: true,
@@ -20,6 +15,7 @@ export const getPurchaseOrders = (restaurantId) =>
     where: { restaurantId },
     include: includeOrder,
     orderBy: { createdAt: "desc" },
+    take: 200,
   });
 
 export const getPurchaseOrder = async (restaurantId, id) => {
@@ -27,27 +23,24 @@ export const getPurchaseOrder = async (restaurantId, id) => {
     where: { id, restaurantId },
     include: includeOrder,
   });
-
-  if (!order) throw notFound("Purchase order not found");
+  if (!order) throw httpError("Purchase order not found", 404);
   return order;
 };
 
-export const createPurchaseOrder = async (restaurantId, userId, data) =>
+export const createPurchaseOrder = (restaurantId, userId, data) =>
   prisma.$transaction(async (tx) => {
     const supplier = await tx.supplier.findFirst({
       where: { id: data.supplierId, restaurantId },
     });
-
-    if (!supplier) throw notFound("Supplier not found");
+    if (!supplier) throw httpError("Supplier not found", 404);
 
     const ids = data.items.map((item) => item.ingredientId);
 
     const ingredients = await tx.ingredient.findMany({
       where: { id: { in: ids }, restaurantId },
     });
-
     if (ingredients.length !== ids.length) {
-      throw badRequest("One or more ingredients are invalid");
+      throw httpError("One or more ingredients are invalid", 400);
     }
 
     const items = data.items.map((item) => ({
@@ -61,11 +54,9 @@ export const createPurchaseOrder = async (restaurantId, userId, data) =>
       items.reduce((sum, item) => sum + item.lineTotal, 0).toFixed(2),
     );
 
-    const orderNumber = `PO-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-
     return tx.purchaseOrder.create({
       data: {
-        orderNumber,
+        orderNumber: documentNumber("PO"),
         restaurantId,
         supplierId: data.supplierId,
         createdById: userId,
@@ -82,8 +73,7 @@ export const updatePurchaseOrderStatus = async (restaurantId, id, status) => {
   const order = await prisma.purchaseOrder.findFirst({
     where: { id, restaurantId },
   });
-
-  if (!order) throw notFound("Purchase order not found");
+  if (!order) throw httpError("Purchase order not found", 404);
 
   const allowed = {
     DRAFT: ["SENT", "CANCELLED"],
@@ -92,8 +82,9 @@ export const updatePurchaseOrderStatus = async (restaurantId, id, status) => {
   };
 
   if (!allowed[order.status]?.includes(status)) {
-    throw conflict(
+    throw httpError(
       `Cannot change purchase order from ${order.status} to ${status}`,
+      409,
     );
   }
 
@@ -104,127 +95,80 @@ export const updatePurchaseOrderStatus = async (restaurantId, id, status) => {
   });
 };
 
-export const receivePurchaseOrder = async (restaurantId, id, data) =>
-  prisma.$transaction(
-    async (tx) => {
-      const order = await tx.purchaseOrder.findFirst({
-        where: { id, restaurantId },
-        include: { items: true },
-      });
+export const receivePurchaseOrder = (restaurantId, id, data) =>
+  serializable(async (tx) => {
+    const order = await tx.purchaseOrder.findFirst({
+      where: { id, restaurantId },
+      include: { items: true },
+    });
 
-      if (!order) throw notFound("Purchase order not found");
+    if (!order) throw httpError("Purchase order not found", 404);
 
-      if (!["SENT", "APPROVED", "PARTIALLY_RECEIVED"].includes(order.status)) {
-        throw badRequest("This purchase order cannot receive stock");
+    if (!["SENT", "APPROVED", "PARTIALLY_RECEIVED"].includes(order.status)) {
+      throw httpError("This purchase order cannot receive stock", 400);
+    }
+
+    const warehouse = await tx.warehouse.findFirst({
+      where: { id: data.warehouseId, restaurantId, isActive: true },
+    });
+    if (!warehouse) throw httpError("Active warehouse not found", 404);
+
+    const itemIds = data.items.map((item) => item.itemId);
+    if (new Set(itemIds).size !== itemIds.length) {
+      throw httpError("Duplicate purchase order items are not allowed", 400);
+    }
+
+    for (const received of data.items) {
+      const item = order.items.find((entry) => entry.id === received.itemId);
+      if (!item) throw httpError("Invalid purchase order item", 400);
+
+      const remaining = Number(item.quantity) - Number(item.receivedQuantity);
+      if (received.quantity > remaining) {
+        throw httpError(
+          "Received quantity exceeds the outstanding quantity",
+          400,
+        );
       }
 
-      const warehouse = await tx.warehouse.findFirst({
-        where: {
-          id: data.warehouseId,
-          restaurantId,
-          isActive: true,
-        },
+      await tx.purchaseOrderItem.update({
+        where: { id: item.id },
+        data: { receivedQuantity: { increment: received.quantity } },
       });
 
-      if (!warehouse) throw notFound("Active warehouse not found");
-
-      const itemIds = data.items.map((item) => item.itemId);
-
-      if (new Set(itemIds).size !== itemIds.length) {
-        throw badRequest("Duplicate purchase order items are not allowed");
-      }
-
-      for (const received of data.items) {
-        const item = order.items.find((entry) => entry.id === received.itemId);
-
-        if (!item) throw badRequest("Invalid purchase order item");
-
-        const remaining = Number(item.quantity) - Number(item.receivedQuantity);
-
-        if (received.quantity > remaining) {
-          throw badRequest(
-            "Received quantity exceeds the outstanding quantity",
-          );
-        }
-
-        const nextReceived = Number(item.receivedQuantity) + received.quantity;
-
-        await tx.purchaseOrderItem.update({
-          where: { id: item.id },
-          data: { receivedQuantity: nextReceived },
-        });
-
-        const existingStock = await tx.warehouseStock.findUnique({
-          where: {
-            warehouseId_ingredientId: {
-              warehouseId: warehouse.id,
-              ingredientId: item.ingredientId,
-            },
-          },
-        });
-
-        const nextStock =
-          Number(existingStock?.quantity ?? 0) + received.quantity;
-
-        await tx.warehouseStock.upsert({
-          where: {
-            warehouseId_ingredientId: {
-              warehouseId: warehouse.id,
-              ingredientId: item.ingredientId,
-            },
-          },
-          create: {
-            restaurantId,
-            warehouseId: warehouse.id,
-            ingredientId: item.ingredientId,
-            quantity: nextStock,
-          },
-          update: { quantity: nextStock },
-        });
-
-        const aggregate = await tx.warehouseStock.aggregate({
-          where: { restaurantId, ingredientId: item.ingredientId },
-          _sum: { quantity: true },
-        });
-
-        await tx.ingredient.update({
-          where: { id: item.ingredientId },
-          data: {
-            currentStock: Number(aggregate._sum.quantity ?? 0),
-          },
-        });
-
-        await tx.stockMovement.create({
-          data: {
-            restaurantId,
-            warehouseId: warehouse.id,
-            ingredientId: item.ingredientId,
-            type: "PURCHASE",
-            quantity: received.quantity,
-            notes: `Received against ${order.orderNumber}`,
-          },
-        });
-      }
-
-      const refreshedItems = await tx.purchaseOrderItem.findMany({
-        where: { purchaseOrderId: id },
+      await changeStock(tx, {
+        restaurantId,
+        warehouseId: warehouse.id,
+        ingredientId: item.ingredientId,
+        delta: received.quantity,
       });
 
-      const fullyReceived = refreshedItems.every(
-        (item) => Number(item.receivedQuantity) >= Number(item.quantity),
-      );
-
-      await tx.purchaseOrder.update({
-        where: { id },
+      await tx.stockMovement.create({
         data: {
-          status: fullyReceived ? "RECEIVED" : "PARTIALLY_RECEIVED",
+          restaurantId,
+          warehouseId: warehouse.id,
+          ingredientId: item.ingredientId,
+          type: "PURCHASE",
+          quantity: received.quantity,
+          notes: `Received against ${order.orderNumber}`,
         },
       });
+    }
 
-      return tx.purchaseOrder.findFirst({
-        where: { id, restaurantId },
-        include: includeOrder,
-      });
-    },
-    { isolationLevel: "Serializable" },
-  );
+    const refreshedItems = await tx.purchaseOrderItem.findMany({
+      where: { purchaseOrderId: id },
+    });
+
+    const fullyReceived = refreshedItems.every(
+      (item) => Number(item.receivedQuantity) >= Number(item.quantity),
+    );
+
+    await tx.purchaseOrder.update({
+      where: { id },
+      data: { status: fullyReceived ? "RECEIVED" : "PARTIALLY_RECEIVED" },
+    });
+
+    return tx.purchaseOrder.findFirst({
+      where: { id, restaurantId },
+      include: includeOrder,
+    });
+  });

@@ -1,111 +1,79 @@
 import prisma from "../../config/database.js";
+import { httpError } from "../../utils/errors.js";
+import { applyMovement } from "../../utils/stock.js";
 
-const notFound = () =>
-  Object.assign(new Error("Inventory category not found"), {
-    statusCode: 404,
-  });
+const categoryNotFound = () => httpError("Inventory category not found", 404);
+const warehouseNotFound = () => httpError("Warehouse not found", 404);
 
-const conflict = (message) =>
-  Object.assign(new Error(message), { statusCode: 409 });
-
+// ---------- Categories ----------
 export const getCategories = (restaurantId) =>
   prisma.inventoryCategory.findMany({
     where: { restaurantId },
-    include: {
-      _count: {
-        select: { ingredients: true },
-      },
-    },
+    include: { _count: { select: { ingredients: true } } },
     orderBy: { name: "asc" },
   });
 
-export const createCategory = async (restaurantId, data) => {
+const assertUniqueCategoryName = async (restaurantId, name, excludeId) => {
   const existing = await prisma.inventoryCategory.findFirst({
     where: {
       restaurantId,
-      name: { equals: data.name, mode: "insensitive" },
+      ...(excludeId && { id: { not: excludeId } }),
+      name: { equals: name, mode: "insensitive" },
     },
   });
+  if (existing)
+    throw httpError("An inventory category with this name already exists", 409);
+};
 
-  if (existing) {
-    throw conflict("An inventory category with this name already exists");
-  }
-
-  return prisma.inventoryCategory.create({
-    data: {
-      ...data,
-      restaurantId,
-    },
-  });
+export const createCategory = async (restaurantId, data) => {
+  await assertUniqueCategoryName(restaurantId, data.name);
+  return prisma.inventoryCategory.create({ data: { ...data, restaurantId } });
 };
 
 export const updateCategory = async (restaurantId, id, data) => {
   const category = await prisma.inventoryCategory.findFirst({
     where: { id, restaurantId },
   });
+  if (!category) throw categoryNotFound();
 
-  if (!category) throw notFound();
+  if (data.name) await assertUniqueCategoryName(restaurantId, data.name, id);
 
-  if (data.name) {
-    const existing = await prisma.inventoryCategory.findFirst({
-      where: {
-        restaurantId,
-        id: { not: id },
-        name: { equals: data.name, mode: "insensitive" },
-      },
-    });
-
-    if (existing) {
-      throw conflict("An inventory category with this name already exists");
-    }
-  }
-
-  return prisma.inventoryCategory.update({
-    where: { id },
-    data,
-  });
+  return prisma.inventoryCategory.update({ where: { id }, data });
 };
 
 export const deleteCategory = async (restaurantId, id) => {
   const category = await prisma.inventoryCategory.findFirst({
     where: { id, restaurantId },
-    include: {
-      _count: {
-        select: { ingredients: true },
-      },
-    },
+    include: { _count: { select: { ingredients: true } } },
   });
-
-  if (!category) throw notFound();
+  if (!category) throw categoryNotFound();
 
   if (category._count.ingredients > 0) {
-    throw conflict(
+    throw httpError(
       "This category cannot be deleted because ingredients are assigned to it",
+      409,
     );
   }
 
-  return prisma.inventoryCategory.delete({
-    where: { id },
-  });
+  return prisma.inventoryCategory.delete({ where: { id } });
 };
 
-const warehouseNotFound = () =>
-  Object.assign(new Error("Warehouse not found"), { statusCode: 404 });
-
+// ---------- Warehouses ----------
 export const getWarehouses = (restaurantId) =>
   prisma.warehouse.findMany({
     where: { restaurantId },
-    include: {
-      _count: {
-        select: { stocks: true },
-      },
-    },
+    include: { _count: { select: { stocks: true } } },
     orderBy: [{ isDefault: "desc" }, { name: "asc" }],
   });
 
-export const createWarehouse = async (restaurantId, data) =>
+export const createWarehouse = (restaurantId, data) =>
   prisma.$transaction(async (tx) => {
-    if (data.isDefault) {
+    const count = await tx.warehouse.count({ where: { restaurantId } });
+
+    // The first warehouse is always the default
+    const makeDefault = Boolean(data.isDefault) || count === 0;
+
+    if (makeDefault) {
       await tx.warehouse.updateMany({
         where: { restaurantId, isDefault: true },
         data: { isDefault: false },
@@ -113,21 +81,24 @@ export const createWarehouse = async (restaurantId, data) =>
     }
 
     return tx.warehouse.create({
-      data: {
-        ...data,
-        restaurantId,
-        isDefault: data.isDefault ?? false,
-      },
+      data: { ...data, restaurantId, isDefault: makeDefault },
     });
   });
 
-export const updateWarehouse = async (restaurantId, id, data) =>
+export const updateWarehouse = (restaurantId, id, data) =>
   prisma.$transaction(async (tx) => {
     const warehouse = await tx.warehouse.findFirst({
       where: { id, restaurantId },
     });
-
     if (!warehouse) throw warehouseNotFound();
+
+    // Unsetting the default would leave the restaurant with none and break all stock operations
+    if (warehouse.isDefault && data.isDefault === false) {
+      throw httpError(
+        "Make another warehouse the default instead of unsetting this one",
+        409,
+      );
+    }
 
     if (data.isDefault === true) {
       await tx.warehouse.updateMany({
@@ -136,13 +107,10 @@ export const updateWarehouse = async (restaurantId, id, data) =>
       });
     }
 
-    return tx.warehouse.update({
-      where: { id },
-      data,
-    });
+    return tx.warehouse.update({ where: { id }, data });
   });
 
-export const deleteWarehouse = async (restaurantId, id) =>
+export const deleteWarehouse = (restaurantId, id) =>
   prisma.$transaction(async (tx) => {
     const warehouse = await tx.warehouse.findFirst({
       where: { id, restaurantId },
@@ -161,42 +129,27 @@ export const deleteWarehouse = async (restaurantId, id) =>
 
     if (!warehouse) throw warehouseNotFound();
 
-    const usage = warehouse._count;
-
-    if (
-      usage.stocks > 0 ||
-      usage.movements > 0 ||
-      usage.outgoingTransfers > 0 ||
-      usage.incomingTransfers > 0 ||
-      usage.orderInventoryConsumptions > 0
-    ) {
-      throw Object.assign(
-        new Error(
-          "Cannot delete a warehouse that has stock or transaction history",
-        ),
-        { statusCode: 409 },
+    if (Object.values(warehouse._count).some((count) => count > 0)) {
+      throw httpError(
+        "Cannot delete a warehouse that has stock or transaction history",
+        409,
       );
     }
 
     if (warehouse.isDefault) {
-      throw Object.assign(
-        new Error(
-          "Set another warehouse as default before deleting this warehouse",
-        ),
-        { statusCode: 409 },
+      throw httpError(
+        "Set another warehouse as default before deleting this warehouse",
+        409,
       );
     }
 
-    return tx.warehouse.delete({
-      where: { id },
-    });
+    return tx.warehouse.delete({ where: { id } });
   });
 
 export const getWarehouseStock = async (restaurantId, warehouseId) => {
   const warehouse = await prisma.warehouse.findFirst({
     where: { id: warehouseId, restaurantId },
   });
-
   if (!warehouse) throw warehouseNotFound();
 
   return prisma.warehouseStock.findMany({
@@ -216,104 +169,39 @@ export const getWarehouseStock = async (restaurantId, warehouseId) => {
   });
 };
 
-export const recordStockMovement = async (restaurantId, data) =>
+// ---------- Stock movements ----------
+export const recordStockMovement = (restaurantId, data) =>
   prisma.$transaction(async (tx) => {
     const [ingredient, warehouse] = await Promise.all([
       tx.ingredient.findFirst({
         where: { id: data.ingredientId, restaurantId },
       }),
-      tx.warehouse.findFirst({
-        where: { id: data.warehouseId, restaurantId },
-      }),
+      tx.warehouse.findFirst({ where: { id: data.warehouseId, restaurantId } }),
     ]);
 
-    if (!ingredient) {
-      throw Object.assign(new Error("Ingredient not found"), {
-        statusCode: 404,
-      });
-    }
-
+    if (!ingredient) throw httpError("Ingredient not found", 404);
     if (!warehouse) throw warehouseNotFound();
 
-    const existingStock = await tx.warehouseStock.findUnique({
-      where: {
-        warehouseId_ingredientId: {
-          warehouseId: data.warehouseId,
-          ingredientId: data.ingredientId,
-        },
-      },
-    });
-
-    const currentStock = Number(existingStock?.quantity ?? 0);
-    const quantity = Number(data.quantity);
-
-    let nextStock;
-
-    if (data.type === "PURCHASE" || data.type === "RETURN") {
-      nextStock = currentStock + quantity;
-    } else if (data.type === "USAGE" || data.type === "WASTE") {
-      nextStock = currentStock - quantity;
-    } else {
-      nextStock = quantity;
-    }
-
-    if (nextStock < 0) {
-      throw Object.assign(new Error("Insufficient warehouse stock"), {
-        statusCode: 400,
-      });
-    }
-
-    await tx.warehouseStock.upsert({
-      where: {
-        warehouseId_ingredientId: {
-          warehouseId: data.warehouseId,
-          ingredientId: data.ingredientId,
-        },
-      },
-      create: {
-        restaurantId,
-        warehouseId: data.warehouseId,
-        ingredientId: data.ingredientId,
-        quantity: nextStock,
-      },
-      update: {
-        quantity: nextStock,
-      },
-    });
-
-    const aggregate = await tx.warehouseStock.aggregate({
-      where: {
-        restaurantId,
-        ingredientId: data.ingredientId,
-      },
-      _sum: { quantity: true },
-    });
-
-    const totalStock = Number(aggregate._sum.quantity ?? 0);
-
-    await tx.ingredient.update({
-      where: { id: data.ingredientId },
-      data: { currentStock: totalStock },
-    });
-
-    const movement = await tx.stockMovement.create({
-      data: {
-        restaurantId,
-        ingredientId: data.ingredientId,
-        warehouseId: data.warehouseId,
-        type: data.type,
-        quantity,
-        notes: data.notes,
-      },
+    const {
+      movement,
+      stock,
+      ingredient: updated,
+    } = await applyMovement(tx, {
+      restaurantId,
+      warehouseId: data.warehouseId,
+      ingredientId: data.ingredientId,
+      type: data.type,
+      quantity: data.quantity,
+      notes: data.notes,
     });
 
     return {
       stock: {
         warehouseId: data.warehouseId,
         ingredientId: data.ingredientId,
-        quantity: nextStock,
+        quantity: Number(stock?.quantity ?? 0),
       },
-      totalIngredientStock: totalStock,
+      totalIngredientStock: Number(updated.currentStock),
       movement,
     };
   });
@@ -322,58 +210,44 @@ export const getWarehouseMovements = async (restaurantId, warehouseId) => {
   const warehouse = await prisma.warehouse.findFirst({
     where: { id: warehouseId, restaurantId },
   });
-
   if (!warehouse) throw warehouseNotFound();
 
   return prisma.stockMovement.findMany({
     where: { restaurantId, warehouseId },
-    include: {
-      ingredient: {
-        select: { id: true, name: true, unit: true },
-      },
-    },
+    include: { ingredient: { select: { id: true, name: true, unit: true } } },
     orderBy: { createdAt: "desc" },
+    take: 200,
   });
 };
 
+// Threshold 0 means "not tracked", so brand-new items are not flagged
 export const getLowStock = async (restaurantId) => {
   const ingredients = await prisma.ingredient.findMany({
-    where: {
-      restaurantId,
-      isActive: true,
-    },
+    where: { restaurantId, isActive: true, lowStockThreshold: { gt: 0 } },
     include: {
       warehouseStocks: {
-        include: {
-          warehouse: {
-            select: { id: true, name: true },
-          },
-        },
+        include: { warehouse: { select: { id: true, name: true } } },
       },
     },
     orderBy: { name: "asc" },
   });
 
   return ingredients
-    .map((ingredient) => {
-      const totalStock = ingredient.warehouseStocks.reduce(
-        (sum, stock) => sum + Number(stock.quantity),
+    .map((ingredient) => ({
+      id: ingredient.id,
+      name: ingredient.name,
+      unit: ingredient.unit,
+      currentStock: ingredient.warehouseStocks.reduce(
+        (sum, s) => sum + Number(s.quantity),
         0,
-      );
-
-      return {
-        id: ingredient.id,
-        name: ingredient.name,
-        unit: ingredient.unit,
-        currentStock: totalStock,
-        lowStockThreshold: Number(ingredient.lowStockThreshold),
-        warehouses: ingredient.warehouseStocks.map((stock) => ({
-          warehouseId: stock.warehouseId,
-          warehouseName: stock.warehouse.name,
-          quantity: Number(stock.quantity),
-        })),
-      };
-    })
+      ),
+      lowStockThreshold: Number(ingredient.lowStockThreshold),
+      warehouses: ingredient.warehouseStocks.map((stock) => ({
+        warehouseId: stock.warehouseId,
+        warehouseName: stock.warehouse.name,
+        quantity: Number(stock.quantity),
+      })),
+    }))
     .filter(
       (ingredient) => ingredient.currentStock <= ingredient.lowStockThreshold,
     );

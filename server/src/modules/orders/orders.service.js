@@ -1,21 +1,47 @@
 import prisma from "../../config/database.js";
+import { serializable } from "../../utils/transaction.js";
+import { documentNumber } from "../../utils/documentNumber.js";
+import { httpError } from "../../utils/errors.js";
+import { changeStock, findDefaultWarehouse } from "../../utils/stock.js";
 
-const notFound = () =>
-  Object.assign(new Error("Order not found"), { statusCode: 404 });
+const notFound = () => httpError("Order not found", 404);
+const badRequest = (message) => httpError(message, 400);
 
-const badRequest = (message) =>
-  Object.assign(new Error(message), { statusCode: 400 });
+const ALL_STATUSES = [
+  "CONFIRMED",
+  "PREPARING",
+  "READY",
+  "SERVED",
+  "COMPLETED",
+  "CANCELLED",
+];
+
+// What each role may set
+const ROLE_STATUSES = {
+  OWNER: ALL_STATUSES,
+  MANAGER: ALL_STATUSES,
+  CHEF: ["CONFIRMED", "PREPARING", "READY"],
+  WAITER: ["SERVED"],
+  CASHIER: ["COMPLETED"],
+};
+
+// Allowed moves. PREPARING is mandatory before READY, so stock is always deducted.
+const TRANSITIONS = {
+  PLACED: ["CONFIRMED", "PREPARING", "CANCELLED"],
+  CONFIRMED: ["PREPARING", "CANCELLED"],
+  PREPARING: ["READY", "CANCELLED"],
+  READY: ["SERVED"],
+  SERVED: ["COMPLETED"],
+};
+
+const cents = (value) => Math.round(Number(value) * 100);
+const money = (valueInCents) => (valueInCents / 100).toFixed(2);
+const taxRate = () => Number(process.env.TAX_RATE_PERCENT ?? 5) / 100;
 
 const orderInclude = {
   table: true,
-  createdBy: {
-    select: { id: true, name: true, role: true },
-  },
-  items: {
-    include: {
-      menuItem: true,
-    },
-  },
+  createdBy: { select: { id: true, name: true, role: true } },
+  items: { include: { menuItem: true } },
 };
 
 export const getOrders = (restaurantId) =>
@@ -23,6 +49,7 @@ export const getOrders = (restaurantId) =>
     where: { restaurantId },
     include: orderInclude,
     orderBy: { createdAt: "desc" },
+    take: 200,
   });
 
 export const getOrderById = async (restaurantId, id) => {
@@ -30,34 +57,28 @@ export const getOrderById = async (restaurantId, id) => {
     where: { id, restaurantId },
     include: orderInclude,
   });
-
   if (!order) throw notFound();
-
   return order;
 };
 
-export const createOrder = async (restaurantId, userId, data) => {
-  return prisma.$transaction(async (tx) => {
+export const createOrder = (restaurantId, userId, role, data) =>
+  serializable(async (tx) => {
     if (data.tableId) {
       const table = await tx.restaurantTable.findFirst({
         where: { id: data.tableId, restaurantId },
       });
 
       if (!table) throw badRequest("Invalid table");
-
-      if (table.status === "OCCUPIED") {
+      if (table.status === "OCCUPIED")
         throw badRequest("This table is already occupied");
-      }
+      if (table.status === "CLEANING")
+        throw badRequest("This table is being cleaned");
     }
 
     const menuItemIds = [...new Set(data.items.map((item) => item.menuItemId))];
 
     const menuItems = await tx.menuItem.findMany({
-      where: {
-        id: { in: menuItemIds },
-        restaurantId,
-        isAvailable: true,
-      },
+      where: { id: { in: menuItemIds }, restaurantId, isAvailable: true },
     });
 
     if (menuItems.length !== menuItemIds.length) {
@@ -67,48 +88,49 @@ export const createOrder = async (restaurantId, userId, data) => {
     const menuItemMap = new Map(menuItems.map((item) => [item.id, item]));
 
     const orderItems = data.items.map((item) => {
-      const menuItem = menuItemMap.get(item.menuItemId);
-      const unitPrice = Number(menuItem.price);
-      const lineTotal = unitPrice * item.quantity;
-
+      const unitCents = cents(menuItemMap.get(item.menuItemId).price);
       return {
         menuItemId: item.menuItemId,
         quantity: item.quantity,
-        unitPrice,
-        lineTotal,
+        unitPrice: money(unitCents),
+        lineTotal: money(unitCents * item.quantity),
+        lineCents: unitCents * item.quantity,
         specialInstructions: item.specialInstructions,
       };
     });
 
-    const subtotal = orderItems.reduce(
-      (total, item) => total + item.lineTotal,
+    // Money is calculated in cents to avoid floating point drift
+    const subtotalCents = orderItems.reduce(
+      (sum, item) => sum + item.lineCents,
       0,
     );
 
-    const taxAmount = data.taxAmount ?? 0;
-    const discountAmount = data.discountAmount ?? 0;
+    // Tax is computed on the server. The client can no longer choose it.
+    const taxCents = Math.round(subtotalCents * taxRate());
 
-    if (discountAmount > subtotal + taxAmount) {
+    const discountCents = cents(data.discountAmount ?? 0);
+
+    if (discountCents > 0 && !["OWNER", "MANAGER"].includes(role)) {
+      throw httpError("Only an owner or manager can apply a discount", 403);
+    }
+
+    if (discountCents > subtotalCents + taxCents) {
       throw badRequest("Discount cannot exceed the order amount");
     }
 
-    const totalAmount = subtotal + taxAmount - discountAmount;
-
-    const orderNumber = `ORD-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-
     const order = await tx.order.create({
       data: {
-        orderNumber,
+        orderNumber: documentNumber("ORD"),
         restaurantId,
         createdById: userId,
         tableId: data.tableId || null,
         notes: data.notes,
-        subtotal,
-        taxAmount,
-        discountAmount,
-        totalAmount,
+        subtotal: money(subtotalCents),
+        taxAmount: money(taxCents),
+        discountAmount: money(discountCents),
+        totalAmount: money(subtotalCents + taxCents - discountCents),
         items: {
-          create: orderItems,
+          create: orderItems.map(({ lineCents, ...item }) => item),
         },
       },
       include: orderInclude,
@@ -123,42 +145,39 @@ export const createOrder = async (restaurantId, userId, data) => {
 
     return order;
   });
-};
 
 const deductOrderInventory = async (tx, restaurantId, order) => {
-  const warehouse = await tx.warehouse.findFirst({
-    where: { restaurantId, isDefault: true, isActive: true },
+  const warehouse = await findDefaultWarehouse(tx, restaurantId);
+
+  const menuItemIds = [...new Set(order.items.map((item) => item.menuItemId))];
+
+  const recipes = await tx.recipe.findMany({
+    where: { restaurantId, menuItemId: { in: menuItemIds } },
+    include: { ingredients: true },
   });
 
-  if (!warehouse) {
-    throw badRequest("No active default warehouse found");
-  }
-
+  const recipeByItem = new Map(
+    recipes.map((recipe) => [recipe.menuItemId, recipe]),
+  );
   const requirements = new Map();
 
-  for (const orderItem of order.items) {
-    const recipe = await tx.recipe.findFirst({
-      where: {
-        restaurantId,
-        menuItemId: orderItem.menuItemId,
-      },
-      include: { ingredients: true },
-    });
+  for (const item of order.items) {
+    const recipe = recipeByItem.get(item.menuItemId);
+    const name = item.menuItem?.name ?? item.menuItemId;
 
     if (!recipe || recipe.ingredients.length === 0) {
-      throw badRequest(
-        `A recipe with ingredients is required for menu item ${orderItem.menuItemId}`,
-      );
+      throw badRequest(`A recipe with ingredients is required for "${name}"`);
     }
 
     if (!recipe.servings || recipe.servings <= 0) {
-      throw badRequest("Recipe servings must be greater than zero");
+      throw badRequest(
+        `Recipe servings for "${name}" must be greater than zero`,
+      );
     }
 
     for (const recipeItem of recipe.ingredients) {
       const required =
-        (Number(recipeItem.quantity) / recipe.servings) * orderItem.quantity;
-
+        (Number(recipeItem.quantity) / recipe.servings) * item.quantity;
       requirements.set(
         recipeItem.ingredientId,
         (requirements.get(recipeItem.ingredientId) ?? 0) + required,
@@ -166,53 +185,32 @@ const deductOrderInventory = async (tx, restaurantId, order) => {
     }
   }
 
-  for (const [ingredientId, quantity] of requirements) {
-    const stock = await tx.warehouseStock.findUnique({
-      where: {
-        warehouseId_ingredientId: {
-          warehouseId: warehouse.id,
-          ingredientId,
-        },
-      },
-    });
+  const ingredients = await tx.ingredient.findMany({
+    where: { id: { in: [...requirements.keys()] } },
+    select: { id: true, name: true },
+  });
+  const names = new Map(
+    ingredients.map((ingredient) => [ingredient.id, ingredient.name]),
+  );
 
-    const current = Number(stock?.quantity ?? 0);
+  for (const [ingredientId, rawQuantity] of requirements) {
+    const quantity = Math.round(rawQuantity * 1000) / 1000;
 
-    if (current < quantity) {
-      throw badRequest(
-        `Insufficient stock for ingredient ${ingredientId}. Required: ${quantity}, available: ${current}`,
-      );
-    }
-
-    const next = current - quantity;
-
-    await tx.warehouseStock.upsert({
-      where: {
-        warehouseId_ingredientId: {
-          warehouseId: warehouse.id,
-          ingredientId,
-        },
-      },
-      create: {
+    try {
+      await changeStock(tx, {
         restaurantId,
         warehouseId: warehouse.id,
         ingredientId,
-        quantity: next,
-      },
-      update: { quantity: next },
-    });
-
-    const aggregate = await tx.warehouseStock.aggregate({
-      where: { restaurantId, ingredientId },
-      _sum: { quantity: true },
-    });
-
-    await tx.ingredient.update({
-      where: { id: ingredientId },
-      data: {
-        currentStock: Number(aggregate._sum.quantity ?? 0),
-      },
-    });
+        delta: -quantity,
+      });
+    } catch (error) {
+      if (error.statusCode === 400) {
+        throw badRequest(
+          `Insufficient stock for ${names.get(ingredientId) ?? ingredientId}. Required: ${quantity}`,
+        );
+      }
+      throw error;
+    }
 
     await tx.orderInventoryConsumption.create({
       data: {
@@ -237,56 +235,17 @@ const deductOrderInventory = async (tx, restaurantId, order) => {
   }
 };
 
-const restoreOrderInventory = async (tx, restaurantId, orderId) => {
+const restoreOrderInventory = async (tx, restaurantId, order) => {
   const consumptions = await tx.orderInventoryConsumption.findMany({
-    where: {
-      orderId,
-      restaurantId,
-      restoredAt: null,
-    },
+    where: { orderId: order.id, restaurantId, restoredAt: null },
   });
 
   for (const consumption of consumptions) {
-    const stock = await tx.warehouseStock.findUnique({
-      where: {
-        warehouseId_ingredientId: {
-          warehouseId: consumption.warehouseId,
-          ingredientId: consumption.ingredientId,
-        },
-      },
-    });
-
-    const next = Number(stock?.quantity ?? 0) + Number(consumption.quantity);
-
-    await tx.warehouseStock.upsert({
-      where: {
-        warehouseId_ingredientId: {
-          warehouseId: consumption.warehouseId,
-          ingredientId: consumption.ingredientId,
-        },
-      },
-      create: {
-        restaurantId,
-        warehouseId: consumption.warehouseId,
-        ingredientId: consumption.ingredientId,
-        quantity: next,
-      },
-      update: { quantity: next },
-    });
-
-    const aggregate = await tx.warehouseStock.aggregate({
-      where: {
-        restaurantId,
-        ingredientId: consumption.ingredientId,
-      },
-      _sum: { quantity: true },
-    });
-
-    await tx.ingredient.update({
-      where: { id: consumption.ingredientId },
-      data: {
-        currentStock: Number(aggregate._sum.quantity ?? 0),
-      },
+    await changeStock(tx, {
+      restaurantId,
+      warehouseId: consumption.warehouseId,
+      ingredientId: consumption.ingredientId,
+      delta: Number(consumption.quantity),
     });
 
     await tx.stockMovement.create({
@@ -296,7 +255,7 @@ const restoreOrderInventory = async (tx, restaurantId, orderId) => {
         warehouseId: consumption.warehouseId,
         type: "RETURN",
         quantity: consumption.quantity,
-        notes: `Inventory restored for cancelled order ${orderId}`,
+        notes: `Inventory restored for cancelled order ${order.orderNumber}`,
       },
     });
 
@@ -307,65 +266,68 @@ const restoreOrderInventory = async (tx, restaurantId, orderId) => {
   }
 };
 
-export const updateOrderStatus = async (restaurantId, id, status) => {
-  return prisma.$transaction(
-    async (tx) => {
-      const order = await tx.order.findFirst({
-        where: { id, restaurantId },
-        include: { items: true },
+export const updateOrderStatus = (restaurantId, id, status, role) =>
+  serializable(async (tx) => {
+    const order = await tx.order.findFirst({
+      where: { id, restaurantId },
+      include: { items: { include: { menuItem: { select: { name: true } } } } },
+    });
+
+    if (!order) throw notFound();
+
+    if (!ROLE_STATUSES[role]?.includes(status)) {
+      throw httpError(`Your role cannot set the status ${status}`, 403);
+    }
+
+    if (!TRANSITIONS[order.status]?.includes(status)) {
+      throw badRequest(
+        `Cannot change an order from ${order.status} to ${status}`,
+      );
+    }
+
+    if (status === "COMPLETED" && order.paymentStatus !== "PAID") {
+      throw badRequest("Mark the payment as PAID before completing this order");
+    }
+
+    if (
+      status === "CANCELLED" &&
+      ["PAID", "PARTIALLY_PAID"].includes(order.paymentStatus)
+    ) {
+      throw badRequest("Refund the payment before cancelling this order");
+    }
+
+    if (status === "PREPARING") {
+      const existing = await tx.orderInventoryConsumption.findFirst({
+        where: { orderId: id, restaurantId },
       });
+      if (existing)
+        throw badRequest("Inventory has already been processed for this order");
 
-      if (!order) throw notFound();
+      await deductOrderInventory(tx, restaurantId, order);
+    }
 
-      if (order.status === "CANCELLED" || order.status === "COMPLETED") {
-        throw badRequest("This order can no longer be updated");
-      }
+    if (status === "CANCELLED") {
+      await restoreOrderInventory(tx, restaurantId, order);
+    }
 
-      if (status === "CANCELLED" && order.paymentStatus === "PAID") {
-        throw badRequest("Refund the payment before cancelling this order");
-      }
+    const updated = await tx.order.update({
+      where: { id },
+      data: { status },
+      include: orderInclude,
+    });
 
-      if (status === "PREPARING" && order.status !== "PREPARING") {
-        const existing = await tx.orderInventoryConsumption.findFirst({
-          where: { orderId: id, restaurantId },
-        });
-
-        if (existing) {
-          throw badRequest(
-            "Inventory has already been processed for this order",
-          );
-        }
-
-        await deductOrderInventory(tx, restaurantId, order);
-      }
-
-      if (status === "CANCELLED") {
-        await restoreOrderInventory(tx, restaurantId, id);
-      }
-
-      const updated = await tx.order.update({
-        where: { id },
-        data: { status },
-        include: orderInclude,
+    if (["CANCELLED", "COMPLETED"].includes(status) && order.tableId) {
+      await tx.restaurantTable.updateMany({
+        where: { id: order.tableId, restaurantId },
+        data: { status: "AVAILABLE" },
       });
+    }
 
-      if (["CANCELLED", "COMPLETED"].includes(status) && order.tableId) {
-        await tx.restaurantTable.updateMany({
-          where: { id: order.tableId, restaurantId },
-          data: { status: "AVAILABLE" },
-        });
-      }
-
-      return updated;
-    },
-    { isolationLevel: "Serializable" },
-  );
-};
+    return updated;
+  });
 
 export const updatePaymentStatus = async (restaurantId, id, paymentStatus) => {
-  const order = await prisma.order.findFirst({
-    where: { id, restaurantId },
-  });
+  const order = await prisma.order.findFirst({ where: { id, restaurantId } });
 
   if (!order) throw notFound();
 

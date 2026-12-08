@@ -8,33 +8,50 @@ import {
   deleteProduct,
 } from "../../services/inventoryService.js";
 
-const units = ["KG", "G", "L", "ML", "PCS", "PACK", "BOTTLE"];
-
-const emptyForm = {
+const emptyForm = () => ({
   name: "",
   description: "",
-  unit: "PCS",
+  unit: "",
   currentStock: "0",
   lowStockThreshold: "0",
+});
+
+const inputClass =
+  "w-full rounded-xl border border-stone-200 bg-white px-3.5 py-3 text-sm text-stone-800 outline-none transition placeholder:text-stone-400 focus:border-orange-400 focus:ring-2 focus:ring-orange-100";
+
+const roleName = (user) => {
+  const role = user?.role?.name || user?.role;
+  return typeof role === "string" ? role.toUpperCase() : "";
 };
 
 export default function Products() {
   const { user } = useAuth();
-  const canManage = ["OWNER", "MANAGER"].includes(user?.role);
+
+  const role = roleName(user);
+  const canManage = ["OWNER", "MANAGER"].includes(role);
+
   const [products, setProducts] = useState([]);
-  const [form, setForm] = useState(emptyForm);
-  const [editingId, setEditingId] = useState(null);
-  const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [search, setSearch] = useState("");
+  const [stockFilter, setStockFilter] = useState("ALL");
+  const [showForm, setShowForm] = useState(false);
+  const [editingProduct, setEditingProduct] = useState(null);
+  const [form, setForm] = useState(emptyForm());
   const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
 
   const loadProducts = async () => {
     try {
+      setLoading(true);
       setError("");
-      setProducts(await getProducts());
+
+      const response = await getProducts();
+      setProducts(Array.isArray(response) ? response : []);
     } catch (err) {
-      setError(err.response?.data?.message || "Unable to load products");
+      setError(
+        err.response?.data?.message || "Unable to load inventory products.",
+      );
     } finally {
       setLoading(false);
     }
@@ -44,297 +61,318 @@ export default function Products() {
     loadProducts();
   }, []);
 
-  const filteredProducts = useMemo(
-    () =>
-      products.filter((product) =>
-        product.name.toLowerCase().includes(search.toLowerCase()),
-      ),
-    [products, search],
-  );
+  const isLowStock = (product) =>
+    Number(product.currentStock || 0) <= Number(product.lowStockThreshold || 0);
 
-  const resetForm = () => {
-    setForm(emptyForm);
-    setEditingId(null);
+  const lowStockCount = products.filter(isLowStock).length;
+
+  const filteredProducts = useMemo(() => {
+    const query = search.trim().toLowerCase();
+
+    return products.filter((product) => {
+      const matchesSearch =
+        !query ||
+        product.name?.toLowerCase().includes(query) ||
+        product.description?.toLowerCase().includes(query) ||
+        product.unit?.toLowerCase().includes(query);
+
+      const matchesStock =
+        stockFilter === "ALL" ||
+        (stockFilter === "LOW" && isLowStock(product)) ||
+        (stockFilter === "NORMAL" && !isLowStock(product));
+
+      return matchesSearch && matchesStock;
+    });
+  }, [products, search, stockFilter]);
+
+  const openCreateForm = () => {
+    setEditingProduct(null);
+    setForm(emptyForm());
+    setError("");
+    setSuccess("");
+    setShowForm(true);
   };
 
-  const startEdit = (product) => {
-    setEditingId(product.id);
+  const openEditForm = (product) => {
+    if (!canManage) return;
+
+    setEditingProduct(product);
     setForm({
       name: product.name || "",
       description: product.description || "",
-      unit: product.unit,
+      unit: product.unit || "",
       currentStock: String(product.currentStock ?? 0),
       lowStockThreshold: String(product.lowStockThreshold ?? 0),
     });
+
+    setError("");
+    setSuccess("");
+    setShowForm(true);
+  };
+
+  const closeForm = () => {
+    setShowForm(false);
+    setEditingProduct(null);
+    setForm(emptyForm());
   };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
-    setSaving(true);
-    setError("");
 
-    const payload = {
-      name: form.name.trim(),
-      description: form.description.trim(),
-      unit: form.unit,
-      lowStockThreshold: Number(form.lowStockThreshold),
-    };
+    if (!canManage) return;
 
     try {
-      if (editingId) {
-        await updateProduct(editingId, payload);
+      setSaving(true);
+      setError("");
+      setSuccess("");
+
+      const payload = {
+        name: form.name.trim(),
+        description: form.description.trim(),
+        unit: form.unit.trim(),
+        currentStock: Number(form.currentStock),
+        lowStockThreshold: Number(form.lowStockThreshold),
+      };
+
+      if (editingProduct) {
+        await updateProduct(editingProduct.id, payload);
+        setSuccess("Product updated successfully.");
       } else {
-        payload.currentStock = Number(form.currentStock);
         await createProduct(payload);
+        setSuccess("Product created successfully.");
       }
 
-      resetForm();
+      closeForm();
       await loadProducts();
     } catch (err) {
-      setError(err.response?.data?.message || "Unable to save product");
+      setError(err.response?.data?.message || "Unable to save the product.");
     } finally {
       setSaving(false);
     }
   };
 
   const handleDelete = async (product) => {
-    if (!window.confirm(`Delete ${product.name}?`)) return;
+    if (!canManage) return;
+
+    const confirmed = window.confirm(
+      `Are you sure you want to delete "${product.name}"?`,
+    );
+
+    if (!confirmed) return;
 
     try {
       setError("");
+      setSuccess("");
+
       await deleteProduct(product.id);
+
+      setSuccess("Product deleted successfully.");
       await loadProducts();
     } catch (err) {
-      setError(err.response?.data?.message || "Unable to delete product");
+      setError(err.response?.data?.message || "Unable to delete the product.");
     }
   };
 
   return (
-    <div>
-      <div className="mb-6">
-        <p className="text-sm text-stone-500">Inventory management</p>
-        <h2 className="mt-1 text-2xl font-bold text-stone-900">Products</h2>
-        <p className="mt-1 text-sm text-stone-500">
-          Manage ingredients, units and stock thresholds.
-        </p>
-      </div>
-
+    <div className="space-y-6">
       <InventoryTabs />
 
-      <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="rounded-xl border border-stone-200 bg-white p-4">
-          <p className="text-sm text-stone-500">Total products</p>
-          <p className="mt-1 text-2xl font-bold text-stone-900">
-            {products.length}
+      <section className="flex flex-col justify-between gap-4 rounded-2xl border border-stone-200 bg-white p-5 sm:flex-row sm:items-center sm:p-6">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-orange-600">
+            Inventory management
+          </p>
+
+          <h1 className="mt-2 text-2xl font-bold tracking-tight text-stone-900">
+            Products
+          </h1>
+
+          <p className="mt-1 text-sm text-stone-500">
+            Manage your restaurant products and monitor stock levels.
           </p>
         </div>
-        <div className="rounded-xl border border-stone-200 bg-white p-4">
-          <p className="text-sm text-stone-500">Low stock</p>
-          <p className="mt-1 text-2xl font-bold text-orange-600">
-            {
-              products.filter(
-                (p) => Number(p.currentStock) <= Number(p.lowStockThreshold),
-              ).length
-            }
-          </p>
-        </div>
-        <div className="rounded-xl border border-stone-200 bg-white p-4">
-          <p className="text-sm text-stone-500">Units used</p>
-          <p className="mt-1 text-2xl font-bold text-stone-900">
-            {new Set(products.map((p) => p.unit)).size}
-          </p>
-        </div>
-      </div>
 
-      {canManage && (
-        <form
-          onSubmit={handleSubmit}
-          className="mb-6 rounded-2xl border border-stone-200 bg-white p-5"
-        >
-          <div className="mb-4 flex items-center justify-between">
-            <h3 className="font-semibold text-stone-900">
-              {editingId ? "Edit product" : "Add product"}
-            </h3>
-            {editingId && (
-              <button
-                type="button"
-                onClick={resetForm}
-                className="text-sm text-stone-500 hover:text-stone-900"
-              >
-                Cancel edit
-              </button>
-            )}
-          </div>
+        {canManage && (
+          <button
+            type="button"
+            onClick={openCreateForm}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-orange-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-orange-700"
+          >
+            <span className="text-lg leading-none">+</span>
+            Add product
+          </button>
+        )}
+      </section>
 
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <label className="text-sm font-medium text-stone-700">
-              Product name
-              <input
-                required
-                minLength={2}
-                maxLength={150}
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 font-normal outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
-                placeholder="e.g. Basmati rice"
-              />
-            </label>
+      {error && <Alert type="error" message={error} />}
+      {success && <Alert type="success" message={success} />}
 
-            <label className="text-sm font-medium text-stone-700">
-              Unit
-              <select
-                value={form.unit}
-                onChange={(e) => setForm({ ...form, unit: e.target.value })}
-                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 font-normal"
-              >
-                {units.map((unit) => (
-                  <option key={unit} value={unit}>
-                    {unit}
-                  </option>
-                ))}
-              </select>
-            </label>
+      <section className="grid gap-4 sm:grid-cols-3">
+        <SummaryCard
+          label="Total products"
+          value={products.length}
+          hint="Products registered"
+          icon="□"
+        />
 
-            {!editingId && (
-              <label className="text-sm font-medium text-stone-700">
-                Initial stock
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={form.currentStock}
-                  onChange={(e) =>
-                    setForm({ ...form, currentStock: e.target.value })
-                  }
-                  className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 font-normal"
-                />
-              </label>
-            )}
+        <SummaryCard
+          label="Low stock"
+          value={lowStockCount}
+          hint="Products at or below threshold"
+          icon="!"
+        />
 
-            <label className="text-sm font-medium text-stone-700">
-              Low-stock threshold
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={form.lowStockThreshold}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    lowStockThreshold: e.target.value,
-                  })
-                }
-                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 font-normal"
-              />
-            </label>
+        <SummaryCard
+          label="Normal stock"
+          value={products.length - lowStockCount}
+          hint="Products above threshold"
+          icon="✓"
+        />
+      </section>
 
-            <label className="text-sm font-medium text-stone-700 sm:col-span-2">
-              Description
-              <input
-                maxLength={500}
-                value={form.description}
-                onChange={(e) =>
-                  setForm({ ...form, description: e.target.value })
-                }
-                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 font-normal"
-                placeholder="Optional description"
-              />
-            </label>
+      <section className="rounded-2xl border border-stone-200 bg-white p-5">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="font-bold text-stone-900">Product inventory</h2>
+            <p className="mt-1 text-xs text-stone-500">
+              {filteredProducts.length} products found
+            </p>
           </div>
 
           <button
-            disabled={saving}
-            className="mt-4 rounded-lg bg-orange-500 px-5 py-2.5 text-sm font-semibold text-white hover:bg-orange-600 disabled:opacity-60"
+            type="button"
+            onClick={loadProducts}
+            disabled={loading}
+            className="rounded-xl border border-stone-200 px-3 py-2 text-xs font-semibold text-stone-600 transition hover:bg-stone-50 disabled:opacity-50"
           >
-            {saving
-              ? "Saving..."
-              : editingId
-                ? "Update product"
-                : "Add product"}
+            ↻ Refresh
           </button>
-        </form>
-      )}
+        </div>
 
-      <div className="rounded-2xl border border-stone-200 bg-white">
-        <div className="flex flex-col gap-3 border-b border-stone-100 p-4 sm:flex-row sm:items-center sm:justify-between">
-          <h3 className="font-semibold text-stone-900">Product list</h3>
+        <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_180px]">
           <input
+            type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search products..."
-            className="rounded-lg border border-stone-200 px-3 py-2 text-sm outline-none focus:border-orange-400"
+            className={inputClass}
           />
+
+          <select
+            value={stockFilter}
+            onChange={(e) => setStockFilter(e.target.value)}
+            className={inputClass}
+          >
+            <option value="ALL">All stock levels</option>
+            <option value="LOW">Low stock</option>
+            <option value="NORMAL">Normal stock</option>
+          </select>
         </div>
 
-        {error && (
-          <p className="m-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">
-            {error}
-          </p>
-        )}
-
         {loading ? (
-          <p className="p-6 text-sm text-stone-500">Loading products...</p>
+          <div className="py-14 text-center text-sm text-stone-500">
+            Loading products...
+          </div>
         ) : filteredProducts.length === 0 ? (
-          <p className="p-6 text-sm text-stone-500">No products found.</p>
+          <div className="py-14 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-orange-50 text-2xl text-orange-600">
+              □
+            </div>
+
+            <p className="mt-3 font-semibold text-stone-800">
+              No products found
+            </p>
+
+            <p className="mt-1 text-sm text-stone-500">
+              {canManage
+                ? "Try changing your search or add a new product."
+                : "Try changing your search or filter."}
+            </p>
+          </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-stone-50 text-xs uppercase text-stone-500">
+          <div className="mt-5 overflow-x-auto">
+            <table className="w-full min-w-[700px] text-left text-sm">
+              <thead className="border-y border-stone-100 bg-stone-50 text-[11px] uppercase tracking-wide text-stone-500">
                 <tr>
-                  <th className="px-5 py-3">Product</th>
-                  <th className="px-5 py-3">Unit</th>
-                  <th className="px-5 py-3">Current stock</th>
-                  <th className="px-5 py-3">Threshold</th>
-                  <th className="px-5 py-3">Status</th>
-                  {canManage && <th className="px-5 py-3">Actions</th>}
+                  <th className="px-3 py-3 font-semibold">Product</th>
+                  <th className="px-3 py-3 font-semibold">Unit</th>
+                  <th className="px-3 py-3 text-right font-semibold">
+                    Current stock
+                  </th>
+                  <th className="px-3 py-3 text-right font-semibold">
+                    Low stock threshold
+                  </th>
+                  <th className="px-3 py-3 text-center font-semibold">
+                    Status
+                  </th>
+                  {canManage && (
+                    <th className="px-3 py-3 text-right font-semibold">
+                      Actions
+                    </th>
+                  )}
                 </tr>
               </thead>
+
               <tbody className="divide-y divide-stone-100">
                 {filteredProducts.map((product) => {
-                  const low =
-                    Number(product.currentStock) <=
-                    Number(product.lowStockThreshold);
+                  const lowStock = isLowStock(product);
 
                   return (
-                    <tr key={product.id}>
-                      <td className="px-5 py-4">
-                        <p className="font-medium text-stone-900">
+                    <tr
+                      key={product.id}
+                      className="transition hover:bg-orange-50/30"
+                    >
+                      <td className="px-3 py-4">
+                        <p className="font-semibold text-stone-800">
                           {product.name}
                         </p>
-                        <p className="text-xs text-stone-500">
-                          {product.description || "—"}
-                        </p>
+
+                        {product.description && (
+                          <p className="mt-1 max-w-[220px] truncate text-xs text-stone-400">
+                            {product.description}
+                          </p>
+                        )}
                       </td>
-                      <td className="px-5 py-4">{product.unit}</td>
-                      <td className="px-5 py-4 font-medium">
-                        {Number(product.currentStock).toLocaleString()}
+
+                      <td className="px-3 py-4 text-stone-600">
+                        {product.unit || "—"}
                       </td>
-                      <td className="px-5 py-4">
-                        {Number(product.lowStockThreshold).toLocaleString()}
+
+                      <td className="px-3 py-4 text-right font-semibold text-stone-900">
+                        {Number(product.currentStock || 0)}
                       </td>
-                      <td className="px-5 py-4">
+
+                      <td className="px-3 py-4 text-right text-stone-600">
+                        {Number(product.lowStockThreshold || 0)}
+                      </td>
+
+                      <td className="px-3 py-4 text-center">
                         <span
-                          className={`rounded-full px-2.5 py-1 text-xs font-medium ${
-                            low
-                              ? "bg-orange-50 text-orange-700"
-                              : "bg-green-50 text-green-700"
+                          className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                            lowStock
+                              ? "bg-red-50 text-red-700"
+                              : "bg-emerald-50 text-emerald-700"
                           }`}
                         >
-                          {low ? "Low stock" : "In stock"}
+                          {lowStock ? "Low stock" : "Normal"}
                         </span>
                       </td>
+
                       {canManage && (
-                        <td className="px-5 py-4">
-                          <div className="flex gap-3">
+                        <td className="px-3 py-4">
+                          <div className="flex justify-end gap-2">
                             <button
-                              onClick={() => startEdit(product)}
-                              className="font-medium text-orange-600 hover:text-orange-700"
+                              type="button"
+                              onClick={() => openEditForm(product)}
+                              className="rounded-lg border border-stone-200 px-2.5 py-1.5 text-xs font-semibold text-stone-600 hover:border-orange-300 hover:text-orange-700"
                             >
                               Edit
                             </button>
+
                             <button
+                              type="button"
                               onClick={() => handleDelete(product)}
-                              className="font-medium text-red-600 hover:text-red-700"
+                              className="rounded-lg border border-red-100 px-2.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50"
                             >
                               Delete
                             </button>
@@ -348,6 +386,194 @@ export default function Products() {
             </table>
           </div>
         )}
+      </section>
+
+      {canManage && showForm && (
+        <Modal
+          title={editingProduct ? "Edit product" : "Add product"}
+          subtitle="Enter the product and stock information."
+          onClose={closeForm}
+        >
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <Field label="Product name">
+              <input
+                required
+                minLength={2}
+                maxLength={120}
+                value={form.name}
+                onChange={(e) =>
+                  setForm((previous) => ({
+                    ...previous,
+                    name: e.target.value,
+                  }))
+                }
+                placeholder="e.g. Basmati rice"
+                className={inputClass}
+              />
+            </Field>
+
+            <Field label="Description">
+              <textarea
+                rows={2}
+                maxLength={500}
+                value={form.description}
+                onChange={(e) =>
+                  setForm((previous) => ({
+                    ...previous,
+                    description: e.target.value,
+                  }))
+                }
+                placeholder="Product description..."
+                className={`${inputClass} resize-none`}
+              />
+            </Field>
+
+            <Field label="Unit">
+              <input
+                required
+                maxLength={30}
+                value={form.unit}
+                onChange={(e) =>
+                  setForm((previous) => ({
+                    ...previous,
+                    unit: e.target.value,
+                  }))
+                }
+                placeholder="e.g. kg, litre, pieces"
+                className={inputClass}
+              />
+            </Field>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Current stock">
+                <input
+                  required
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={form.currentStock}
+                  onChange={(e) =>
+                    setForm((previous) => ({
+                      ...previous,
+                      currentStock: e.target.value,
+                    }))
+                  }
+                  className={inputClass}
+                />
+              </Field>
+
+              <Field label="Low stock threshold">
+                <input
+                  required
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={form.lowStockThreshold}
+                  onChange={(e) =>
+                    setForm((previous) => ({
+                      ...previous,
+                      lowStockThreshold: e.target.value,
+                    }))
+                  }
+                  className={inputClass}
+                />
+              </Field>
+            </div>
+
+            <div className="flex justify-end gap-3 border-t border-stone-100 pt-4">
+              <button
+                type="button"
+                onClick={closeForm}
+                disabled={saving}
+                className="rounded-xl border border-stone-200 px-4 py-2.5 text-sm font-semibold text-stone-600 hover:bg-stone-50"
+              >
+                Cancel
+              </button>
+
+              <button
+                type="submit"
+                disabled={saving}
+                className="rounded-xl bg-orange-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
+              >
+                {saving
+                  ? "Saving..."
+                  : editingProduct
+                    ? "Save changes"
+                    : "Create product"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function SummaryCard({ label, value, hint, icon }) {
+  return (
+    <div className="rounded-2xl border border-stone-200 bg-white p-5">
+      <div className="flex items-center justify-between">
+        <p className="text-sm font-medium text-stone-500">{label}</p>
+
+        <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-50 font-bold text-orange-600">
+          {icon}
+        </span>
+      </div>
+
+      <p className="mt-4 text-2xl font-bold tracking-tight text-stone-900">
+        {value}
+      </p>
+
+      <p className="mt-1 text-xs text-stone-400">{hint}</p>
+    </div>
+  );
+}
+
+function Field({ label, children }) {
+  return (
+    <label className="block">
+      <span className="mb-1.5 block text-sm font-semibold text-stone-700">
+        {label}
+      </span>
+      {children}
+    </label>
+  );
+}
+
+function Alert({ type, message }) {
+  const styles =
+    type === "error"
+      ? "border-red-200 bg-red-50 text-red-700"
+      : "border-emerald-200 bg-emerald-50 text-emerald-700";
+
+  return (
+    <div className={`rounded-xl border px-4 py-3 text-sm ${styles}`}>
+      {message}
+    </div>
+  );
+}
+
+function Modal({ title, subtitle, onClose, children }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-stone-950/50 p-4">
+      <div className="my-auto w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl sm:p-6">
+        <div className="mb-5 flex items-start justify-between gap-4">
+          <div>
+            <h2 className="text-xl font-bold text-stone-900">{title}</h2>
+            <p className="mt-1 text-sm text-stone-500">{subtitle}</p>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg px-2 text-2xl leading-none text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+            aria-label="Close"
+          >
+            ×
+          </button>
+        </div>
+
+        {children}
       </div>
     </div>
   );
