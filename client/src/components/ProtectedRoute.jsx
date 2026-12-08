@@ -1,8 +1,9 @@
 import { Navigate, Outlet } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
+import { getHomePath } from "../utils/roleHome.js";
 
-const ProtectedRoute = () => {
-  const { isAuthenticated, loading } = useAuth();
+const ProtectedRoute = ({ roles }) => {
+  const { isAuthenticated, loading, user } = useAuth();
 
   if (loading) {
     return (
@@ -15,7 +16,14 @@ const ProtectedRoute = () => {
     );
   }
 
-  return isAuthenticated ? <Outlet /> : <Navigate to="/login" replace />;
+  if (!isAuthenticated) return <Navigate to="/login" replace />;
+
+  // Wrong role: send the user to their own home page instead of showing a 403 screen
+  if (roles && !roles.includes(user.role)) {
+    return <Navigate to={getHomePath(user.role)} replace />;
+  }
+
+  return <Outlet />;
 };
 
 export default ProtectedRoute;

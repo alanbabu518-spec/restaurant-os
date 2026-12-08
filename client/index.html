@@ -20,7 +20,8 @@
     <!-- Private, login-protected app: keep it out of search results -->
     <meta name="robots" content="noindex, nofollow" />
 
-    <!-- Browser UI colour (address bar on mobile) -->
+    <!-- Browser UI colour (address bar on mobile).
+         AuthLayout temporarily overrides these on the auth screens (dark photo hero). -->
     <meta
       name="theme-color"
       content="#faf8f5"
@@ -36,11 +37,16 @@
     <!-- Icons -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 
-    <!-- Installed-to-home-screen behaviour -->
+    <!-- Installed-to-home-screen behaviour.
+         black-translucent lets the auth photo run under the status bar.
+         Any fixed navbar must pad itself with env(safe-area-inset-top). -->
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="RestaurantOS" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta
+      name="apple-mobile-web-app-status-bar-style"
+      content="black-translucent"
+    />
 
     <!-- Link previews (Slack, WhatsApp, LinkedIn) -->
     <meta property="og:type" content="website" />
@@ -61,6 +67,15 @@
     <link
       href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
       rel="stylesheet"
+    />
+
+    <!-- First auth photo on phones: start downloading before React mounts -->
+    <link
+      rel="preload"
+      as="image"
+      href="/images/auth-kitchen.webp"
+      fetchpriority="high"
+      media="(max-width: 1023.98px)"
     />
 
     <!-- Paints the page colour before the CSS bundle loads, so there is no white flash -->

@@ -3,12 +3,9 @@ import axios from "axios";
 const api = axios.create({
   baseURL: "/api",
   withCredentials: true,
-  headers: {
-    "Content-Type": "application/json",
-  },
+  headers: { "Content-Type": "application/json" },
 });
 
-// Prevent multiple simultaneous refresh requests
 let refreshPromise = null;
 
 api.interceptors.response.use(
@@ -21,7 +18,6 @@ api.interceptors.response.use(
       return Promise.reject(error);
     }
 
-    // Don't attempt refresh for authentication endpoints
     const excludedUrls = [
       "/auth/login",
       "/auth/register",
@@ -39,7 +35,6 @@ api.interceptors.response.use(
     originalRequest._retry = true;
 
     try {
-      // Reuse an ongoing refresh request if one exists
       if (!refreshPromise) {
         refreshPromise = api.post("/auth/refresh").finally(() => {
           refreshPromise = null;
@@ -47,10 +42,10 @@ api.interceptors.response.use(
       }
 
       await refreshPromise;
-
-      // Retry the original request with the new cookie
       return api(originalRequest);
     } catch (refreshError) {
+      // Session is really over: tell AuthContext so ProtectedRoute redirects to /login
+      window.dispatchEvent(new Event("auth:expired"));
       return Promise.reject(refreshError);
     }
   },

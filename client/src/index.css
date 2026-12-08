@@ -55,3 +55,127 @@ a,
   border-color: #f97316;
   box-shadow: 0 0 0 3px rgb(249 115 22 / 10%);
 }
+
+/* ============ Mobile-native baseline ============ */
+html {
+  -webkit-tap-highlight-color: transparent; /* no grey flash; :active below replaces it */
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior-y: none;
+}
+
+.auth-input {
+  font-size: 16px; /* anything smaller makes iOS zoom the page on focus */
+}
+
+.auth-btn,
+.auth-eye,
+.auth-link {
+  touch-action: manipulation; /* no double-tap-zoom delay */
+}
+.auth-btn,
+.auth-eye {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none; /* long-press never selects the label */
+}
+
+.auth-btn {
+  transition:
+    transform 120ms cubic-bezier(0.23, 1, 0.32, 1),
+    filter 120ms;
+}
+.auth-btn:active:not(:disabled) {
+  transform: scale(
+    0.98
+  ); /* press feedback on touch-down, works on every input */
+}
+
+@media (pointer: coarse) {
+  .auth-eye {
+    min-width: 44px;
+    min-height: 44px; /* proper tap target for show/hide password */
+  }
+}
+
+/* Hover only where hover exists (move your existing :hover rules in here too) */
+@media (hover: hover) and (pointer: fine) {
+  .auth-btn:hover:not(:disabled) {
+    filter: brightness(1.05);
+  }
+}
+
+/* ============ Mobile layout ============ */
+@media (max-width: 1023.98px) {
+  .auth-root {
+    display: flex;
+    flex-direction: column;
+    min-height: 100dvh; /* tracks the URL bar; 100vh would overflow it */
+    background: #fff;
+  }
+
+  /* Photo hero */
+  .auth-hero {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    display: flex;
+    align-items: flex-end;
+    min-height: clamp(220px, 34svh, 300px);
+    padding: calc(1.25rem + env(safe-area-inset-top, 0px))
+      calc(1.25rem + env(safe-area-inset-right, 0px)) 3.25rem
+      calc(1.25rem + env(safe-area-inset-left, 0px));
+    color: #fff;
+  }
+  .auth-hero .auth-photos {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+  }
+  .auth-hero .auth-photo {
+    position: absolute;
+    inset: 0;
+    background-size: cover;
+    opacity: 0;
+    transition: opacity 1.2s ease;
+  }
+  .auth-hero .auth-photo.is-active {
+    opacity: 1;
+  }
+  /* Scrim: keeps the white logo and text legible on any photo */
+  .auth-hero::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(
+      180deg,
+      rgba(12, 10, 9, 0.45) 0%,
+      rgba(12, 10, 9, 0.15) 45%,
+      rgba(12, 10, 9, 0.7) 100%
+    );
+  }
+  .auth-hero-tag {
+    font-size: 0.875rem;
+    color: rgba(255, 255, 255, 0.9);
+    text-shadow: 0 1px 8px rgba(0, 0, 0, 0.35);
+  }
+
+  /* White sheet that overlaps the photo */
+  .auth-main {
+    position: relative;
+    z-index: 1;
+    flex: 1;
+    margin-top: -1.75rem;
+    background: #fff;
+    border-radius: 1.75rem 1.75rem 0 0;
+    box-shadow: 0 -10px 30px rgba(12, 10, 9, 0.12);
+    padding: 1.75rem calc(1.25rem + env(safe-area-inset-right, 0px))
+      calc(2rem + env(safe-area-inset-bottom, 0px))
+      calc(1.25rem + env(safe-area-inset-left, 0px));
+  }
+  .auth-sheet {
+    width: 100%;
+    max-width: 26rem;
+    margin-inline: auto;
+  }
+}

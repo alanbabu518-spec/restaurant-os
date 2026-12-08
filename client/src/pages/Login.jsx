@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
+import { getHomePath } from "../utils/roleHome.js";
 import AuthLayout, {
   Alert,
   Field,
@@ -9,7 +10,7 @@ import AuthLayout, {
 } from "../components/AuthLayout.jsx";
 
 const Login = () => {
-  const { login, isAuthenticated, loading } = useAuth();
+  const { login, isAuthenticated, loading, user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -17,7 +18,6 @@ const Login = () => {
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  // Register redirects here with a success message; the old page never showed it.
   const notice = location.state?.message;
 
   if (loading) {
@@ -25,7 +25,7 @@ const Login = () => {
   }
 
   if (isAuthenticated) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={getHomePath(user?.role)} replace />;
   }
 
   const handleChange = (e) => {
@@ -38,8 +38,8 @@ const Login = () => {
     setSubmitting(true);
 
     try {
-      await login(formData);
-      navigate("/dashboard");
+      const me = await login(formData);
+      navigate(getHomePath(me.role), { replace: true });
     } catch (err) {
       setError(
         err.response?.data?.message ||

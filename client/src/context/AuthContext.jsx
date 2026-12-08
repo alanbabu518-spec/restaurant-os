@@ -8,13 +8,12 @@ export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // Check existing authentication when app starts
   useEffect(() => {
     const checkAuth = async () => {
       try {
         const response = await api.get("/auth/me");
         setUser(response.data.data.user);
-      } catch (error) {
+      } catch {
         setUser(null);
       } finally {
         setLoading(false);
@@ -24,18 +23,25 @@ export const AuthProvider = ({ children }) => {
     checkAuth();
   }, []);
 
-  // Login
+  // api.js fires this when a token refresh fails, so the UI returns to the login page
+  useEffect(() => {
+    const onExpired = () => setUser(null);
+    window.addEventListener("auth:expired", onExpired);
+    return () => window.removeEventListener("auth:expired", onExpired);
+  }, []);
+
   const login = async (credentials) => {
     await api.post("/auth/login", credentials);
 
     const response = await api.get("/auth/me");
+    const me = response.data.data.user;
 
-    setUser(response.data.data.user);
+    setUser(me);
 
-    return response.data;
+    // Returns the user so the login page can redirect by role
+    return me;
   };
 
-  // Logout
   const logout = async () => {
     try {
       await api.post("/auth/logout");
@@ -46,17 +52,12 @@ export const AuthProvider = ({ children }) => {
 
   return (
     <AuthContext.Provider
-      value={{
-        user,
-        loading,
-        isAuthenticated: Boolean(user),
-        login,
-        logout,
-      }}
+      value={{ user, loading, isAuthenticated: Boolean(user), login, logout }}
     >
       {children}
     </AuthContext.Provider>
   );
 };
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const useAuth = () => useContext(AuthContext);
