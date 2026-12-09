@@ -3,6 +3,7 @@ import { z } from "zod";
 export const createPurchaseSchema = z
   .object({
     supplierId: z.string().uuid(),
+    invoiceDocumentId: z.string().uuid().optional(),
     purchaseDate: z.coerce.date().optional(),
 
     invoiceNumber: z.string().trim().max(100).nullable().optional(),
