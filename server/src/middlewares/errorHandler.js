@@ -1,6 +1,20 @@
 const errorHandler = (error, req, res, next) => {
   console.error(error);
 
+  if (error.code === "LIMIT_FILE_SIZE") {
+    return res.status(413).json({
+      success: false,
+      message: "Invoice file exceeds the 10 MB upload limit.",
+    });
+  }
+
+  if (error.name === "MulterError") {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid invoice upload.",
+    });
+  }
+
   if (error.code === "P2002") {
     return res
       .status(409)

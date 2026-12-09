@@ -109,6 +109,7 @@ model Restaurant {
   updatedAt DateTime @updatedAt
 
   expenses         Expense[]
+  invoiceDocuments InvoiceDocument[]
   ingredients      Ingredient[]
   menuCategories   MenuCategory[]
   menuItems        MenuItem[]
@@ -141,6 +142,7 @@ model User {
   updatedAt    DateTime @updatedAt
 
   recordedExpenses         Expense[]         @relation("ExpenseRecordedBy")
+  uploadedInvoiceDocuments InvoiceDocument[] @relation("InvoiceDocumentUploadedBy")
   createdOrders            Order[]
   recordedPurchases        Purchase[]        @relation("PurchaseRecordedBy")
   recordedPurchasePayments PurchasePayment[] @relation("PurchasePaymentRecordedBy")
@@ -603,6 +605,7 @@ model Purchase {
 
   items    PurchaseItem[]
   payments PurchasePayment[]
+  invoiceDocument InvoiceDocument?
 
   @@unique([restaurantId, purchaseNumber])
   @@unique([restaurantId, supplierId, invoiceNumber])
@@ -698,4 +701,31 @@ model PurchaseOrderItem {
 
   @@unique([purchaseOrderId, ingredientId])
   @@index([ingredientId])
+}
+
+
+// ==========================================
+// AI INVOICE DOCUMENTS
+// Original uploaded file and OCR output, awaiting review or linked to a purchase
+// ==========================================
+
+model InvoiceDocument {
+  id             String   @id @default(uuid())
+  restaurantId   String
+  uploadedById   String
+  purchaseId     String?  @unique
+  fileName       String
+  mimeType       String
+  fileData       Bytes    @db.ByteA
+  extractedData  Json
+  rawText        String?
+  status         String   @default("REVIEW")
+  createdAt      DateTime @default(now())
+
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  uploadedBy User       @relation("InvoiceDocumentUploadedBy", fields: [uploadedById], references: [id], onDelete: Restrict)
+  purchase   Purchase?  @relation(fields: [purchaseId], references: [id], onDelete: SetNull)
+
+  @@index([restaurantId, createdAt])
+  @@index([uploadedById])
 }

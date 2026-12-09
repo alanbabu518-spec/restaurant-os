@@ -14,6 +14,7 @@ const purchaseInclude = {
     include: { recordedBy: { select: { id: true, name: true } } },
     orderBy: { paymentDate: "desc" },
   },
+  invoiceDocument: { select: { id: true, fileName: true, status: true } },
 };
 
 const getPaymentStatus = (totalAmount, totalPaid) => {
@@ -48,6 +49,23 @@ export const createPurchase = async (restaurantId, userId, data) => {
       if (!supplier) throw httpError("Supplier not found", 404);
 
       const warehouse = await findDefaultWarehouse(tx, restaurantId);
+
+      if (data.invoiceDocumentId) {
+        const invoiceDocument = await tx.invoiceDocument.findFirst({
+          where: {
+            id: data.invoiceDocumentId,
+            restaurantId,
+            status: "REVIEW",
+            purchaseId: null,
+          },
+        });
+        if (!invoiceDocument) {
+          throw httpError(
+            "Invoice document is invalid, already used, or belongs to another restaurant",
+            400,
+          );
+        }
+      }
 
       const ingredientIds = data.items.map((item) => item.ingredientId);
 
@@ -103,6 +121,13 @@ export const createPurchase = async (restaurantId, userId, data) => {
         include: purchaseInclude,
       });
 
+      if (data.invoiceDocumentId) {
+        await tx.invoiceDocument.update({
+          where: { id: data.invoiceDocumentId },
+          data: { purchaseId: purchase.id, status: "SAVED" },
+        });
+      }
+
       for (const item of items) {
         await changeStock(tx, {
           restaurantId,
@@ -123,7 +148,10 @@ export const createPurchase = async (restaurantId, userId, data) => {
         });
       }
 
-      return purchase;
+      return tx.purchase.findUnique({
+        where: { id: purchase.id },
+        include: purchaseInclude,
+      });
     });
   } catch (error) {
     if (error.code === "P2002" && data.invoiceNumber) {
