@@ -144,15 +144,9 @@ const NAV = [
     ],
   },
   {
-    label: "Intelligence",
+    label: "AI",
     items: [
       { to: "/ai/insights", text: "AI insights", icon: "sparkle", roles: MGMT },
-      {
-        to: "/activity",
-        text: "Activity log",
-        icon: "activity",
-        roles: ["owner"],
-      },
     ],
   },
 ];

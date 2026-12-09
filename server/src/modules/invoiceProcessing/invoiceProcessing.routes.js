@@ -5,6 +5,7 @@ import authorizePermission from "../../middlewares/authorizePermission.js";
 import * as controller from "./invoiceProcessing.controller.js";
 
 const router = Router();
+
 const allowedMimeTypes = new Set([
   "application/pdf",
   "image/jpeg",
@@ -15,13 +16,19 @@ const allowedMimeTypes = new Set([
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024, files: 1 },
+  limits: {
+    fileSize: 10 * 1024 * 1024,
+    files: 10,
+  },
   fileFilter: (req, file, callback) => {
     if (!allowedMimeTypes.has(file.mimetype)) {
-      const error = new Error("Upload a PDF, JPG, PNG, WEBP or TIFF invoice.");
+      const error = new Error(
+        "Upload PDF, JPG, PNG, WEBP or TIFF invoices only.",
+      );
       error.statusCode = 400;
       return callback(error);
     }
+
     callback(null, true);
   },
 });
@@ -31,7 +38,10 @@ router.use(authenticate);
 router.post(
   "/extract",
   authorizePermission("managePurchases"),
-  upload.single("invoice"),
+  upload.fields([
+    { name: "invoice", maxCount: 1 },
+    { name: "invoices", maxCount: 10 },
+  ]),
   controller.extractInvoice,
 );
 

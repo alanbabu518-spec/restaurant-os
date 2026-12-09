@@ -32,4 +32,6 @@ export const ROLE_PERMISSIONS = {
 
   purchases: ["OWNER", "MANAGER"],
   managePurchases: ["OWNER", "MANAGER"],
+
+  aiInsights: ["OWNER", "MANAGER"],
 };

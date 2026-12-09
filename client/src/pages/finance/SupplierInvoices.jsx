@@ -7,12 +7,9 @@ import {
   recordPurchasePayment,
 } from "../../services/operationsService.js";
 import FinanceTabs from "../../components/finance/FinanceTabs.jsx";
+import AIInvoice from "../ai/AIInvoice.jsx";
 
-const emptyItem = {
-  ingredientId: "",
-  quantity: "1",
-  unitCost: "",
-};
+const emptyItem = { ingredientId: "", quantity: "1", unitCost: "" };
 
 const emptyInvoice = {
   supplierId: "",
@@ -70,6 +67,7 @@ export default function SupplierInvoices() {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
@@ -78,18 +76,7 @@ export default function SupplierInvoices() {
 
   const [showInvoiceForm, setShowInvoiceForm] = useState(false);
   const [showImportForm, setShowImportForm] = useState(false);
-  const [importFile, setImportFile] = useState(null);
-  const [importing, setImporting] = useState(false);
-  const [importDocumentId, setImportDocumentId] = useState("");
-  const [importExtraction, setImportExtraction] = useState(null);
-  const [importInvoice, setImportInvoice] = useState({
-    supplierId: "",
-    invoiceNumber: "",
-    invoiceDate: "",
-    dueDate: "",
-    purchaseDate: new Date().toISOString().slice(0, 10),
-  });
-  const [importItems, setImportItems] = useState([]);
+
   const [invoice, setInvoice] = useState(emptyInvoice);
   const [items, setItems] = useState([{ ...emptyItem }]);
 
@@ -111,6 +98,7 @@ export default function SupplierInvoices() {
 
       setSuppliers(supplierResponse.data.data || []);
       setIngredients(ingredientResponse.data.data || []);
+
       setPurchases(Array.isArray(purchaseData) ? purchaseData : []);
     } catch (err) {
       setError(
@@ -158,8 +146,6 @@ export default function SupplierInvoices() {
     });
   }, [purchases, search, statusFilter]);
 
-  const totalInvoices = purchases.length;
-
   const paidInvoices = purchases.filter(
     (purchase) => purchase.paymentStatus === "PAID",
   ).length;
@@ -180,24 +166,17 @@ export default function SupplierInvoices() {
   }, 0);
 
   const updateInvoice = (field, value) => {
-    setInvoice((previous) => ({ ...previous, [field]: value }));
+    setInvoice((previous) => ({
+      ...previous,
+      [field]: value,
+    }));
   };
 
   const updateItem = (index, field, value) => {
     setItems((previous) =>
-      previous.map((item, itemIndex) =>
-        itemIndex === index ? { ...item, [field]: value } : item,
+      previous.map((item, i) =>
+        i === index ? { ...item, [field]: value } : item,
       ),
-    );
-  };
-
-  const addItem = () => {
-    setItems((previous) => [...previous, { ...emptyItem }]);
-  };
-
-  const removeItem = (index) => {
-    setItems((previous) =>
-      previous.filter((_, itemIndex) => itemIndex !== index),
     );
   };
 
@@ -215,24 +194,25 @@ export default function SupplierInvoices() {
       setError("");
       setSuccess("");
 
-      const payload = {
+      await createPurchase({
         supplierId: invoice.supplierId,
         purchaseDate: invoice.purchaseDate,
         invoiceNumber: invoice.invoiceNumber.trim() || null,
         invoiceDate: invoice.invoiceDate || null,
         dueDate: invoice.dueDate || null,
         notes: invoice.notes.trim() || null,
+
         items: items.map((item) => ({
           ingredientId: item.ingredientId,
           quantity: Number(item.quantity),
           unitCost: Number(item.unitCost),
         })),
-      };
-
-      await createPurchase(payload);
+      });
 
       closeInvoiceForm();
+
       setSuccess("Supplier invoice created successfully.");
+
       await loadData();
     } catch (err) {
       setError(
@@ -276,7 +256,9 @@ export default function SupplierInvoices() {
       });
 
       closePaymentForm();
+
       setSuccess("Invoice payment recorded successfully.");
+
       await loadData();
     } catch (err) {
       setError(err.response?.data?.message || "Unable to record payment.");
@@ -288,7 +270,9 @@ export default function SupplierInvoices() {
   const openInvoiceDetails = async (purchase) => {
     try {
       setError("");
+
       const details = await getPurchaseById(purchase.id);
+
       setSelectedPurchase(details);
     } catch (err) {
       setError(
@@ -297,160 +281,24 @@ export default function SupplierInvoices() {
     }
   };
 
-  const resetImport = () => {
-    setImportFile(null);
-    setImportDocumentId("");
-    setImportExtraction(null);
-    setImportInvoice({
-      supplierId: "",
-      invoiceNumber: "",
-      invoiceDate: "",
-      dueDate: "",
-      purchaseDate: new Date().toISOString().slice(0, 10),
-    });
-    setImportItems([]);
-  };
-
-  const handleExtractInvoice = async (event) => {
-    event.preventDefault();
-    if (!importFile) {
-      setError("Choose a PDF or image invoice first.");
-      return;
-    }
-
-    try {
-      setImporting(true);
-      setError("");
-      const formData = new FormData();
-      formData.append("invoice", importFile);
-      const response = await api.post("/invoice-processing/extract", formData, {
-        headers: { "Content-Type": "multipart/form-data" },
-      });
-      const result = response.data.data;
-      const extraction = result.extraction || {};
-      const supplierName = (extraction.supplier_name || "").toLowerCase();
-      const matchedSupplier = suppliers.find((supplier) => {
-        const name = supplier.name.toLowerCase();
-        return (
-          supplierName &&
-          (name.includes(supplierName) || supplierName.includes(name))
-        );
-      });
-
-      setImportDocumentId(result.documentId);
-      setImportExtraction(extraction);
-      setImportInvoice({
-        supplierId: matchedSupplier?.id || "",
-        invoiceNumber: extraction.invoice_number || "",
-        invoiceDate: extraction.invoice_date || "",
-        dueDate: extraction.due_date || "",
-        purchaseDate:
-          extraction.invoice_date || new Date().toISOString().slice(0, 10),
-      });
-      setImportItems(
-        (extraction.line_items || []).map((item) => {
-          const description = item.description || "";
-          const match = ingredients.find(
-            (ingredient) =>
-              ingredient.name
-                .toLowerCase()
-                .includes(description.toLowerCase()) ||
-              description.toLowerCase().includes(ingredient.name.toLowerCase()),
-          );
-          return {
-            description,
-            ingredientId: match?.id || "",
-            quantity: String(item.quantity || 1),
-            unitCost: String(item.unit_price || ""),
-          };
-        }),
-      );
-    } catch (err) {
-      setError(
-        err.response?.data?.message || "Unable to extract this invoice.",
-      );
-    } finally {
-      setImporting(false);
-    }
-  };
-
-  const updateImportedItem = (index, field, value) => {
-    setImportItems((previous) =>
-      previous.map((item, itemIndex) =>
-        itemIndex === index ? { ...item, [field]: value } : item,
-      ),
-    );
-  };
-
-  const handleSaveImportedInvoice = async (event) => {
-    event.preventDefault();
-    if (
-      !importDocumentId ||
-      !importInvoice.supplierId ||
-      importItems.length === 0
-    ) {
-      setError("Select a supplier and at least one invoice item.");
-      return;
-    }
-    if (
-      importItems.some(
-        (item) =>
-          !item.ingredientId ||
-          Number(item.quantity) <= 0 ||
-          Number(item.unitCost) <= 0,
-      )
-    ) {
-      setError(
-        "Map every invoice line to an ingredient and enter a valid quantity and unit cost.",
-      );
-      return;
-    }
-
-    try {
-      setSaving(true);
-      setError("");
-      await createPurchase({
-        invoiceDocumentId: importDocumentId,
-        supplierId: importInvoice.supplierId,
-        purchaseDate: importInvoice.purchaseDate,
-        invoiceNumber: importInvoice.invoiceNumber.trim() || null,
-        invoiceDate: importInvoice.invoiceDate || null,
-        dueDate: importInvoice.dueDate || null,
-        notes: "Imported using AI OCR. Values reviewed by user.",
-        items: importItems.map((item) => ({
-          ingredientId: item.ingredientId,
-          quantity: Number(item.quantity),
-          unitCost: Number(item.unitCost),
-        })),
-      });
-      setShowImportForm(false);
-      resetImport();
-      setSuccess(
-        "Invoice reviewed and saved. Inventory stock has been updated.",
-      );
-      await loadData();
-    } catch (err) {
-      setError(
-        err.response?.data?.message || "Unable to save the imported invoice.",
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const exportExpenseRegister = async () => {
     try {
       setError("");
+
       const response = await api.get("/invoice-processing/export", {
         responseType: "blob",
       });
+
       const url = URL.createObjectURL(response.data);
       const link = document.createElement("a");
+
       link.href = url;
       link.download = "RestaurantOS-Expense-Register.xlsx";
+
       document.body.appendChild(link);
       link.click();
       link.remove();
+
       URL.revokeObjectURL(url);
     } catch (err) {
       setError(
@@ -463,17 +311,19 @@ export default function SupplierInvoices() {
     try {
       const response = await api.get(
         `/invoice-processing/documents/${documentId}`,
-        {
-          responseType: "blob",
-        },
+        { responseType: "blob" },
       );
+
       const url = URL.createObjectURL(response.data);
       const link = document.createElement("a");
+
       link.href = url;
       link.download = fileName || "supplier-invoice";
+
       document.body.appendChild(link);
       link.click();
       link.remove();
+
       URL.revokeObjectURL(url);
     } catch (err) {
       setError(
@@ -483,15 +333,25 @@ export default function SupplierInvoices() {
     }
   };
 
+  const handleAIInvoiceSaved = async () => {
+    setShowImportForm(false);
+
+    setSuccess("Invoice reviewed and saved. Inventory stock has been updated.");
+
+    await loadData();
+  };
+
   return (
     <div className="space-y-6">
       <div>
         <p className="text-xs font-bold uppercase tracking-[0.16em] text-orange-600">
           Finance management
         </p>
+
         <h1 className="mt-2 text-2xl font-bold tracking-tight text-stone-900">
           Supplier Invoices
         </h1>
+
         <p className="mt-1 text-sm text-stone-500">
           Track supplier purchases, invoice records and outstanding payments.
         </p>
@@ -500,34 +360,21 @@ export default function SupplierInvoices() {
       <FinanceTabs />
 
       {error && (
-        <div className="flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          <span>{error}</span>
-          <button
-            onClick={() => setError("")}
-            className="font-semibold"
-            aria-label="Dismiss error"
-          >
-            ×
-          </button>
-        </div>
+        <Alert type="error" message={error} onClose={() => setError("")} />
       )}
 
       {success && (
-        <div className="flex items-start justify-between gap-3 rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-700">
-          <span>{success}</span>
-          <button
-            onClick={() => setSuccess("")}
-            className="font-semibold"
-            aria-label="Dismiss success message"
-          >
-            ×
-          </button>
-        </div>
+        <Alert
+          type="success"
+          message={success}
+          onClose={() => setSuccess("")}
+        />
       )}
 
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h2 className="text-lg font-bold text-stone-900">Invoice overview</h2>
+
           <p className="mt-1 text-sm text-stone-500">
             Review invoice performance and manage supplier payments.
           </p>
@@ -538,21 +385,21 @@ export default function SupplierInvoices() {
             type="button"
             onClick={() => {
               setError("");
-              setSuccess("");
-              resetImport();
               setShowImportForm(true);
             }}
-            className="inline-flex items-center justify-center gap-2 rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm font-semibold text-orange-700 transition hover:bg-orange-100"
+            className="rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm font-semibold text-orange-700 hover:bg-orange-100"
           >
             Upload with AI
           </button>
+
           <button
             type="button"
             onClick={exportExpenseRegister}
-            className="inline-flex items-center justify-center gap-2 rounded-xl border border-stone-200 bg-white px-4 py-3 text-sm font-semibold text-stone-700 transition hover:bg-stone-50"
+            className="rounded-xl border border-stone-200 bg-white px-4 py-3 text-sm font-semibold text-stone-700 hover:bg-stone-50"
           >
             Export Excel
           </button>
+
           <button
             type="button"
             onClick={() => {
@@ -560,10 +407,9 @@ export default function SupplierInvoices() {
               setSuccess("");
               setShowInvoiceForm(true);
             }}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-orange-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-orange-700"
+            className="rounded-xl bg-orange-600 px-5 py-3 text-sm font-semibold text-white hover:bg-orange-700"
           >
-            <span className="text-lg leading-none">+</span>
-            Create Invoice
+            + Create Invoice
           </button>
         </div>
       </div>
@@ -571,22 +417,25 @@ export default function SupplierInvoices() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <SummaryCard
           label="Total invoices"
-          value={loading ? "..." : totalInvoices}
+          value={loading ? "..." : purchases.length}
           description="All supplier invoices"
           icon="▤"
         />
+
         <SummaryCard
           label="Paid invoices"
           value={loading ? "..." : paidInvoices}
           description="Fully settled invoices"
           icon="✓"
         />
+
         <SummaryCard
           label="Awaiting payment"
           value={loading ? "..." : pendingInvoices}
           description="Pending or partially paid"
           icon="◷"
         />
+
         <SummaryCard
           label="Outstanding amount"
           value={loading ? "..." : money(outstandingAmount)}
@@ -600,23 +449,19 @@ export default function SupplierInvoices() {
         <div className="flex flex-col gap-4 border-b border-stone-200 p-5 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <h3 className="font-bold text-stone-900">Invoice records</h3>
+
             <p className="mt-1 text-xs text-stone-500">
               {filteredPurchases.length} of {purchases.length} invoices
             </p>
           </div>
 
           <div className="flex flex-col gap-3 sm:flex-row">
-            <div className="relative">
-              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-stone-400">
-                ⌕
-              </span>
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search invoice or supplier..."
-                className="w-full rounded-xl border border-stone-200 py-2.5 pl-9 pr-3 text-sm outline-none transition focus:border-orange-500 sm:w-64"
-              />
-            </div>
+            <input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search invoice or supplier..."
+              className="w-full rounded-xl border border-stone-200 px-3 py-2.5 text-sm outline-none focus:border-orange-500 sm:w-64"
+            />
 
             <select
               value={statusFilter}
@@ -633,7 +478,7 @@ export default function SupplierInvoices() {
             <button
               onClick={loadData}
               disabled={loading}
-              className="rounded-xl border border-stone-200 px-4 py-2.5 text-sm font-semibold text-stone-600 transition hover:bg-stone-50 disabled:opacity-50"
+              className="rounded-xl border border-stone-200 px-4 py-2.5 text-sm font-semibold text-stone-600 hover:bg-stone-50 disabled:opacity-50"
             >
               {loading ? "Loading..." : "↻ Refresh"}
             </button>
@@ -643,25 +488,25 @@ export default function SupplierInvoices() {
         {loading ? (
           <div className="p-14 text-center">
             <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-stone-200 border-t-orange-600" />
+
             <p className="mt-3 text-sm text-stone-500">
               Loading supplier invoices...
             </p>
           </div>
         ) : filteredPurchases.length === 0 ? (
           <div className="px-5 py-16 text-center">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-orange-50 text-2xl text-orange-600">
-              ▤
-            </div>
-            <h3 className="mt-4 font-bold text-stone-800">
+            <h3 className="font-bold text-stone-800">
               {purchases.length === 0
                 ? "No invoices yet"
                 : "No matching invoices"}
             </h3>
+
             <p className="mx-auto mt-1 max-w-sm text-sm text-stone-500">
               {purchases.length === 0
                 ? "Create your first supplier invoice to start tracking purchases and payments."
                 : "Try changing your search or payment status filter."}
             </p>
+
             {purchases.length === 0 && (
               <button
                 onClick={() => setShowInvoiceForm(true)}
@@ -676,15 +521,13 @@ export default function SupplierInvoices() {
             <table className="w-full min-w-[900px] text-left text-sm">
               <thead className="bg-stone-50 text-xs uppercase tracking-wide text-stone-500">
                 <tr>
-                  <th className="px-5 py-4 font-semibold">Invoice</th>
-                  <th className="px-5 py-4 font-semibold">Supplier</th>
-                  <th className="px-5 py-4 font-semibold">Invoice date</th>
-                  <th className="px-5 py-4 font-semibold">Due date</th>
-                  <th className="px-5 py-4 font-semibold">Amount</th>
-                  <th className="px-5 py-4 font-semibold">Payment status</th>
-                  <th className="px-5 py-4 text-right font-semibold">
-                    Actions
-                  </th>
+                  <th className="px-5 py-4">Invoice</th>
+                  <th className="px-5 py-4">Supplier</th>
+                  <th className="px-5 py-4">Invoice date</th>
+                  <th className="px-5 py-4">Due date</th>
+                  <th className="px-5 py-4">Amount</th>
+                  <th className="px-5 py-4">Payment status</th>
+                  <th className="px-5 py-4 text-right">Actions</th>
                 </tr>
               </thead>
 
@@ -693,25 +536,21 @@ export default function SupplierInvoices() {
                   const status = purchase.paymentStatus || "PENDING";
 
                   return (
-                    <tr
-                      key={purchase.id}
-                      className="transition hover:bg-orange-50/30"
-                    >
+                    <tr key={purchase.id} className="hover:bg-orange-50/30">
                       <td className="px-5 py-4">
                         <p className="font-semibold text-stone-900">
                           {purchase.invoiceNumber ||
                             purchase.purchaseNumber ||
                             "—"}
                         </p>
+
                         <p className="mt-1 text-xs text-stone-400">
                           Purchase: {formatDate(purchase.purchaseDate)}
                         </p>
                       </td>
 
-                      <td className="px-5 py-4">
-                        <p className="font-medium text-stone-800">
-                          {purchase.supplier?.name || "—"}
-                        </p>
+                      <td className="px-5 py-4 font-medium text-stone-800">
+                        {purchase.supplier?.name || "—"}
                       </td>
 
                       <td className="px-5 py-4 text-stone-600">
@@ -742,7 +581,7 @@ export default function SupplierInvoices() {
                         <div className="flex justify-end gap-3 whitespace-nowrap">
                           <button
                             onClick={() => openInvoiceDetails(purchase)}
-                            className="text-xs font-semibold text-orange-600 hover:text-orange-700"
+                            className="text-xs font-semibold text-orange-600"
                           >
                             Details
                           </button>
@@ -750,7 +589,7 @@ export default function SupplierInvoices() {
                           {status !== "PAID" && status !== "REFUNDED" && (
                             <button
                               onClick={() => openPaymentForm(purchase)}
-                              className="text-xs font-semibold text-green-700 hover:text-green-800"
+                              className="text-xs font-semibold text-green-700"
                             >
                               Record payment
                             </button>
@@ -778,6 +617,7 @@ export default function SupplierInvoices() {
 
               <div>
                 <FieldLabel>Supplier *</FieldLabel>
+
                 <select
                   required
                   value={invoice.supplierId}
@@ -787,6 +627,7 @@ export default function SupplierInvoices() {
                   className="form-control"
                 >
                   <option value="">Select supplier</option>
+
                   {suppliers.map((supplier) => (
                     <option key={supplier.id} value={supplier.id}>
                       {supplier.name}
@@ -802,6 +643,7 @@ export default function SupplierInvoices() {
                   onChange={(value) => updateInvoice("invoiceNumber", value)}
                   placeholder="INV-001"
                 />
+
                 <FormField
                   label="Purchase date *"
                   type="date"
@@ -809,12 +651,14 @@ export default function SupplierInvoices() {
                   value={invoice.purchaseDate}
                   onChange={(value) => updateInvoice("purchaseDate", value)}
                 />
+
                 <FormField
                   label="Invoice date"
                   type="date"
                   value={invoice.invoiceDate}
                   onChange={(value) => updateInvoice("invoiceDate", value)}
                 />
+
                 <FormField
                   label="Due date"
                   type="date"
@@ -827,10 +671,13 @@ export default function SupplierInvoices() {
             <section className="space-y-4 border-t border-stone-100 pt-5">
               <div className="flex items-center justify-between">
                 <SectionTitle number="02" title="Purchased items" />
+
                 <button
                   type="button"
-                  onClick={addItem}
-                  className="text-sm font-semibold text-orange-600 hover:text-orange-700"
+                  onClick={() =>
+                    setItems((previous) => [...previous, { ...emptyItem }])
+                  }
+                  className="text-sm font-semibold text-orange-600"
                 >
                   + Add item
                 </button>
@@ -842,13 +689,18 @@ export default function SupplierInvoices() {
                   className="space-y-3 rounded-xl border border-stone-200 bg-stone-50/70 p-4"
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold uppercase tracking-wide text-stone-500">
+                    <span className="text-xs font-bold uppercase text-stone-500">
                       Item {index + 1}
                     </span>
+
                     <button
                       type="button"
                       disabled={items.length === 1}
-                      onClick={() => removeItem(index)}
+                      onClick={() =>
+                        setItems((previous) =>
+                          previous.filter((_, i) => i !== index),
+                        )
+                      }
                       className="text-xs font-semibold text-red-600 disabled:opacity-30"
                     >
                       Remove
@@ -858,6 +710,7 @@ export default function SupplierInvoices() {
                   <div className="grid gap-3 sm:grid-cols-12">
                     <div className="sm:col-span-6">
                       <FieldLabel>Ingredient *</FieldLabel>
+
                       <select
                         required
                         value={item.ingredientId}
@@ -867,12 +720,13 @@ export default function SupplierInvoices() {
                         className="form-control bg-white"
                       >
                         <option value="">Select ingredient</option>
+
                         {ingredients
                           .filter(
                             (ingredient) =>
                               !items.some(
-                                (other, otherIndex) =>
-                                  otherIndex !== index &&
+                                (other, i) =>
+                                  i !== index &&
                                   other.ingredientId === ingredient.id,
                               ),
                           )
@@ -885,39 +739,34 @@ export default function SupplierInvoices() {
                     </div>
 
                     <div className="sm:col-span-3">
-                      <FieldLabel>Quantity *</FieldLabel>
-                      <input
-                        required
+                      <FormField
+                        label="Quantity *"
                         type="number"
-                        min="0.001"
-                        step="any"
+                        required
                         value={item.quantity}
-                        onChange={(event) =>
-                          updateItem(index, "quantity", event.target.value)
+                        onChange={(value) =>
+                          updateItem(index, "quantity", value)
                         }
-                        className="form-control bg-white"
                       />
                     </div>
 
                     <div className="sm:col-span-3">
-                      <FieldLabel>Unit cost (₹) *</FieldLabel>
-                      <input
-                        required
+                      <FormField
+                        label="Unit cost (₹) *"
                         type="number"
-                        min="0.01"
-                        step="any"
+                        required
                         value={item.unitCost}
-                        onChange={(event) =>
-                          updateItem(index, "unitCost", event.target.value)
+                        onChange={(value) =>
+                          updateItem(index, "unitCost", value)
                         }
-                        className="form-control bg-white"
                       />
                     </div>
                   </div>
 
                   <div className="flex justify-between border-t border-stone-200 pt-3 text-sm">
                     <span className="text-stone-500">Line total</span>
-                    <strong className="text-stone-900">
+
+                    <strong>
                       {money(
                         Number(item.quantity || 0) * Number(item.unitCost || 0),
                       )}
@@ -929,25 +778,25 @@ export default function SupplierInvoices() {
 
             <section className="border-t border-stone-100 pt-5">
               <FieldLabel>Notes</FieldLabel>
+
               <textarea
                 rows={3}
                 maxLength={500}
                 value={invoice.notes}
                 onChange={(event) => updateInvoice("notes", event.target.value)}
-                placeholder="Additional invoice information..."
                 className="form-control resize-none"
               />
             </section>
 
             <div className="flex items-center justify-between rounded-xl bg-orange-50 p-4">
               <div>
-                <p className="text-sm font-medium text-stone-600">
-                  Invoice total
-                </p>
+                <p className="text-sm text-stone-600">Invoice total</p>
+
                 <p className="mt-1 text-xs text-stone-500">
                   {items.length} item{items.length === 1 ? "" : "s"}
                 </p>
               </div>
+
               <p className="text-2xl font-bold text-orange-700">
                 {money(invoiceTotal)}
               </p>
@@ -971,14 +820,14 @@ export default function SupplierInvoices() {
         >
           <form onSubmit={handleRecordPayment} className="space-y-5">
             <div className="rounded-xl border border-stone-200 bg-stone-50 p-4">
-              <p className="text-xs font-medium uppercase tracking-wide text-stone-500">
-                Invoice
-              </p>
-              <p className="mt-1 font-bold text-stone-900">
+              <p className="text-xs uppercase text-stone-500">Invoice</p>
+
+              <p className="mt-1 font-bold">
                 {selectedPurchase.invoiceNumber ||
                   selectedPurchase.purchaseNumber ||
                   "—"}
               </p>
+
               <p className="mt-2 text-sm text-stone-600">
                 Total: {money(selectedPurchase.totalAmount)}
               </p>
@@ -990,7 +839,10 @@ export default function SupplierInvoices() {
               required
               value={payment.amount}
               onChange={(value) =>
-                setPayment((previous) => ({ ...previous, amount: value }))
+                setPayment((previous) => ({
+                  ...previous,
+                  amount: value,
+                }))
               }
               placeholder="Enter amount"
             />
@@ -1010,6 +862,7 @@ export default function SupplierInvoices() {
 
             <div>
               <FieldLabel>Payment method *</FieldLabel>
+
               <select
                 required
                 value={payment.paymentMethod}
@@ -1043,6 +896,7 @@ export default function SupplierInvoices() {
 
             <div>
               <FieldLabel>Notes</FieldLabel>
+
               <textarea
                 rows={3}
                 maxLength={500}
@@ -1082,22 +936,27 @@ export default function SupplierInvoices() {
                   selectedPurchase.purchaseNumber
                 }
               />
+
               <Detail
                 label="Supplier"
                 value={selectedPurchase.supplier?.name}
               />
+
               <Detail
                 label="Invoice date"
                 value={formatDate(selectedPurchase.invoiceDate)}
               />
+
               <Detail
                 label="Due date"
                 value={formatDate(selectedPurchase.dueDate)}
               />
+
               <Detail
                 label="Total amount"
                 value={money(selectedPurchase.totalAmount)}
               />
+
               <Detail
                 label="Payment status"
                 value={selectedPurchase.paymentStatus?.replaceAll("_", " ")}
@@ -1120,7 +979,8 @@ export default function SupplierInvoices() {
             )}
 
             <section>
-              <h4 className="mb-3 font-bold text-stone-900">Purchased items</h4>
+              <h4 className="mb-3 font-bold">Purchased items</h4>
+
               {(selectedPurchase.items || []).length === 0 ? (
                 <p className="text-sm text-stone-500">No items available.</p>
               ) : (
@@ -1131,16 +991,16 @@ export default function SupplierInvoices() {
                       className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 p-4 last:border-0"
                     >
                       <div>
-                        <p className="font-semibold text-stone-800">
+                        <p className="font-semibold">
                           {item.ingredient?.name || "Ingredient"}
                         </p>
+
                         <p className="mt-1 text-xs text-stone-500">
                           {item.quantity} × {money(item.unitCost)}
                         </p>
                       </div>
-                      <strong className="text-stone-900">
-                        {money(item.lineTotal)}
-                      </strong>
+
+                      <strong>{money(item.lineTotal)}</strong>
                     </div>
                   ))}
                 </div>
@@ -1148,7 +1008,8 @@ export default function SupplierInvoices() {
             </section>
 
             <section>
-              <h4 className="mb-3 font-bold text-stone-900">Payment history</h4>
+              <h4 className="mb-3 font-bold">Payment history</h4>
+
               {(selectedPurchase.payments || []).length === 0 ? (
                 <div className="rounded-xl bg-stone-50 p-5 text-center text-sm text-stone-500">
                   No payments recorded yet.
@@ -1161,13 +1022,15 @@ export default function SupplierInvoices() {
                       className="flex items-center justify-between gap-3 rounded-xl border border-stone-200 p-4"
                     >
                       <div>
-                        <p className="font-semibold text-stone-800">
+                        <p className="font-semibold">
                           {item.paymentMethod?.replaceAll("_", " ")}
                         </p>
+
                         <p className="mt-1 text-xs text-stone-500">
                           {formatDate(item.paymentDate)}
                         </p>
                       </div>
+
                       <strong className="text-green-700">
                         {money(item.amount)}
                       </strong>
@@ -1179,7 +1042,7 @@ export default function SupplierInvoices() {
 
             <button
               onClick={() => setSelectedPurchase(null)}
-              className="w-full rounded-xl border border-stone-200 py-3 text-sm font-semibold text-stone-600 transition hover:bg-stone-50"
+              className="w-full rounded-xl border border-stone-200 py-3 text-sm font-semibold text-stone-600 hover:bg-stone-50"
             >
               Close details
             </button>
@@ -1188,286 +1051,38 @@ export default function SupplierInvoices() {
       )}
 
       {showImportForm && (
-        <Modal
-          title="AI invoice processing"
-          subtitle="Upload a supplier invoice, review OCR results, then save it to purchases."
-          onClose={() => {
-            if (!saving && !importing) {
-              setShowImportForm(false);
-              resetImport();
-            }
-          }}
-        >
-          {error && (
-            <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-              {error}
-            </div>
-          )}
-          {!importExtraction ? (
-            <form onSubmit={handleExtractInvoice} className="space-y-5">
-              <div className="rounded-xl border border-dashed border-orange-300 bg-orange-50/60 p-6 text-center">
-                <p className="font-semibold text-stone-800">
-                  Upload supplier invoice
-                </p>
-                <p className="mt-1 text-sm text-stone-500">
-                  PDF, JPG, PNG, WEBP or TIFF · Maximum 10 MB
-                </p>
-                <input
-                  type="file"
-                  accept=".pdf,.jpg,.jpeg,.png,.webp,.tif,.tiff,application/pdf,image/*"
-                  required
-                  onChange={(event) =>
-                    setImportFile(event.target.files?.[0] || null)
-                  }
-                  className="mt-4 block w-full text-sm text-stone-600 file:mr-3 file:rounded-lg file:border-0 file:bg-orange-600 file:px-4 file:py-2 file:font-semibold file:text-white hover:file:bg-orange-700"
-                />
-                {importFile && (
-                  <p className="mt-3 text-sm font-medium text-stone-700">
-                    {importFile.name}
-                  </p>
-                )}
-              </div>
-              <div className="rounded-xl bg-amber-50 p-4 text-sm text-amber-800">
-                OCR is an assistant, not an approval step. Verify the supplier,
-                invoice number, dates, quantities and prices before saving.
-                Handwritten text may require manual correction.
-              </div>
-              <ModalActions
-                onCancel={() => {
-                  setShowImportForm(false);
-                  resetImport();
-                }}
-                saving={importing}
-                submitLabel="Extract invoice"
-                savingLabel="Reading invoice..."
-              />
-            </form>
-          ) : (
-            <form onSubmit={handleSaveImportedInvoice} className="space-y-5">
-              <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
-                <p className="font-semibold text-amber-900">Review required</p>
-                <p className="mt-1 text-sm text-amber-800">
-                  Extraction method:{" "}
-                  {importExtraction.extraction_method || "OCR"}. Confirm all
-                  fields and map each line to an ingredient.
-                </p>
-                {(importExtraction.warnings || []).map((warning) => (
-                  <p key={warning} className="mt-2 text-xs text-amber-800">
-                    • {warning}
-                  </p>
-                ))}
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <FieldLabel>Supplier *</FieldLabel>
-                  <select
-                    required
-                    value={importInvoice.supplierId}
-                    onChange={(event) =>
-                      setImportInvoice((p) => ({
-                        ...p,
-                        supplierId: event.target.value,
-                      }))
-                    }
-                    className="form-control"
-                  >
-                    <option value="">Select supplier</option>
-                    {suppliers.map((supplier) => (
-                      <option key={supplier.id} value={supplier.id}>
-                        {supplier.name}
-                      </option>
-                    ))}
-                  </select>
-                  {importExtraction.supplier_name && (
-                    <p className="mt-1 text-xs text-stone-500">
-                      OCR supplier text: {importExtraction.supplier_name}
-                    </p>
-                  )}
-                </div>
-                <FormField
-                  label="Invoice number"
-                  value={importInvoice.invoiceNumber}
-                  onChange={(value) =>
-                    setImportInvoice((p) => ({ ...p, invoiceNumber: value }))
-                  }
-                />
-                <FormField
-                  label="Purchase date *"
-                  type="date"
-                  required
-                  value={importInvoice.purchaseDate}
-                  onChange={(value) =>
-                    setImportInvoice((p) => ({ ...p, purchaseDate: value }))
-                  }
-                />
-                <FormField
-                  label="Invoice date"
-                  type="date"
-                  value={importInvoice.invoiceDate}
-                  onChange={(value) =>
-                    setImportInvoice((p) => ({ ...p, invoiceDate: value }))
-                  }
-                />
-                <FormField
-                  label="Due date"
-                  type="date"
-                  value={importInvoice.dueDate}
-                  onChange={(value) =>
-                    setImportInvoice((p) => ({ ...p, dueDate: value }))
-                  }
-                />
-              </div>
-
-              <section className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="font-bold text-stone-900">
-                    Extracted line items
-                  </h4>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setImportItems((p) => [
-                        ...p,
-                        {
-                          description: "",
-                          ingredientId: "",
-                          quantity: "1",
-                          unitCost: "",
-                        },
-                      ])
-                    }
-                    className="text-sm font-semibold text-orange-600"
-                  >
-                    + Add row
-                  </button>
-                </div>
-                {importItems.map((item, index) => (
-                  <div
-                    key={index}
-                    className="space-y-3 rounded-xl border border-stone-200 p-3"
-                  >
-                    <div className="flex items-center justify-between">
-                      <p className="text-xs font-bold uppercase text-stone-500">
-                        Line {index + 1}: {item.description || "Manual item"}
-                      </p>
-                      <button
-                        type="button"
-                        disabled={importItems.length === 1}
-                        onClick={() =>
-                          setImportItems((p) => p.filter((_, i) => i !== index))
-                        }
-                        className="text-xs font-semibold text-red-600 disabled:opacity-30"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                    <div>
-                      <FieldLabel>Restaurant ingredient *</FieldLabel>
-                      <select
-                        required
-                        value={item.ingredientId}
-                        onChange={(event) =>
-                          updateImportedItem(
-                            index,
-                            "ingredientId",
-                            event.target.value,
-                          )
-                        }
-                        className="form-control"
-                      >
-                        <option value="">Map to ingredient</option>
-                        {ingredients.map((ingredient) => (
-                          <option key={ingredient.id} value={ingredient.id}>
-                            {ingredient.name} ({ingredient.unit})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <FormField
-                        label="Quantity *"
-                        type="number"
-                        required
-                        value={item.quantity}
-                        onChange={(value) =>
-                          updateImportedItem(index, "quantity", value)
-                        }
-                      />
-                      <FormField
-                        label="Unit cost (₹) *"
-                        type="number"
-                        required
-                        value={item.unitCost}
-                        onChange={(value) =>
-                          updateImportedItem(index, "unitCost", value)
-                        }
-                      />
-                    </div>
-                  </div>
-                ))}
-              </section>
-
-              <div className="rounded-xl bg-orange-50 p-4">
-                <div className="flex justify-between text-sm">
-                  <span className="text-stone-600">Taxable amount (OCR)</span>
-                  <strong>
-                    {importExtraction.subtotal == null
-                      ? "Not detected"
-                      : money(importExtraction.subtotal)}
-                  </strong>
-                </div>
-                <div className="mt-2 flex justify-between text-sm">
-                  <span className="text-stone-600">Tax amount (OCR)</span>
-                  <strong>
-                    {importExtraction.tax_amount == null
-                      ? "Not detected"
-                      : money(importExtraction.tax_amount)}
-                  </strong>
-                </div>
-                {importExtraction.tax_rate_percent != null && (
-                  <div className="mt-2 flex justify-between text-sm">
-                    <span className="text-stone-600">Detected tax rate</span>
-                    <strong>{importExtraction.tax_rate_percent}%</strong>
-                  </div>
-                )}
-                <div className="mt-2 flex justify-between text-sm">
-                  <span className="text-stone-600">OCR invoice total</span>
-                  <strong>
-                    {importExtraction.total_amount == null
-                      ? "Not detected"
-                      : money(importExtraction.total_amount)}
-                  </strong>
-                </div>
-                <div className="mt-2 flex justify-between border-t border-orange-200 pt-2 text-sm">
-                  <span className="text-stone-600">Reviewed line total</span>
-                  <strong>
-                    {money(
-                      importItems.reduce(
-                        (sum, item) =>
-                          sum +
-                          Number(item.quantity || 0) *
-                            Number(item.unitCost || 0),
-                        0,
-                      ),
-                    )}
-                  </strong>
-                </div>
-              </div>
-
-              <ModalActions
-                onCancel={() => {
-                  setShowImportForm(false);
-                  resetImport();
-                }}
-                saving={saving}
-                submitLabel="Review complete — save invoice"
-                savingLabel="Saving invoice..."
-              />
-            </form>
-          )}
-        </Modal>
+        <AIInvoice
+          isOpen={showImportForm}
+          suppliers={suppliers}
+          ingredients={ingredients}
+          onClose={() => setShowImportForm(false)}
+          onSaved={handleAIInvoiceSaved}
+          onError={setError}
+        />
       )}
+    </div>
+  );
+}
+
+function Alert({ type, message, onClose }) {
+  const styles =
+    type === "error"
+      ? "border-red-200 bg-red-50 text-red-700"
+      : "border-green-200 bg-green-50 text-green-700";
+
+  return (
+    <div
+      className={`flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${styles}`}
+    >
+      <span>{message}</span>
+
+      <button
+        onClick={onClose}
+        className="font-semibold"
+        aria-label="Dismiss message"
+      >
+        ×
+      </button>
     </div>
   );
 }
@@ -1477,6 +1092,7 @@ function SummaryCard({ label, value, description, icon, highlight = false }) {
     <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
       <div className="flex items-center justify-between">
         <p className="text-sm font-medium text-stone-500">{label}</p>
+
         <span
           className={`flex h-10 w-10 items-center justify-center rounded-xl text-lg font-bold ${
             highlight
@@ -1487,9 +1103,11 @@ function SummaryCard({ label, value, description, icon, highlight = false }) {
           {icon}
         </span>
       </div>
+
       <p className="mt-4 break-words text-2xl font-bold tracking-tight text-stone-900">
         {value}
       </p>
+
       <p className="mt-1 text-xs text-stone-400">{description}</p>
     </div>
   );
@@ -1507,19 +1125,22 @@ function Modal({ title, subtitle, onClose, children }) {
         <div className="mb-6 flex items-start justify-between gap-4">
           <div>
             <h3 className="text-xl font-bold text-stone-900">{title}</h3>
+
             {subtitle && (
               <p className="mt-1 text-sm text-stone-500">{subtitle}</p>
             )}
           </div>
+
           <button
             type="button"
             onClick={onClose}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-stone-100 text-xl text-stone-500 transition hover:bg-stone-200 hover:text-stone-800"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-stone-100 text-xl text-stone-500 hover:bg-stone-200"
             aria-label="Close modal"
           >
             ×
           </button>
         </div>
+
         {children}
       </div>
     </div>
@@ -1532,6 +1153,7 @@ function SectionTitle({ number, title }) {
       <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-orange-50 text-xs font-bold text-orange-700">
         {number}
       </span>
+
       <h4 className="font-bold text-stone-900">{title}</h4>
     </div>
   );
@@ -1556,6 +1178,7 @@ function FormField({
   return (
     <div>
       <FieldLabel>{label}</FieldLabel>
+
       <input
         type={type}
         required={required}
@@ -1575,14 +1198,15 @@ function ModalActions({ onCancel, saving, submitLabel, savingLabel }) {
         type="button"
         onClick={onCancel}
         disabled={saving}
-        className="rounded-xl border border-stone-200 px-5 py-3 text-sm font-semibold text-stone-600 transition hover:bg-stone-50 disabled:opacity-50"
+        className="rounded-xl border border-stone-200 px-5 py-3 text-sm font-semibold text-stone-600 hover:bg-stone-50 disabled:opacity-50"
       >
         Cancel
       </button>
+
       <button
         type="submit"
         disabled={saving}
-        className="rounded-xl bg-orange-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-50"
+        className="rounded-xl bg-orange-600 px-5 py-3 text-sm font-semibold text-white hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-50"
       >
         {saving ? savingLabel : submitLabel}
       </button>
@@ -1594,6 +1218,7 @@ function Detail({ label, value }) {
   return (
     <div className="rounded-xl bg-stone-50 p-3">
       <p className="text-xs font-medium text-stone-500">{label}</p>
+
       <p className="mt-1 break-words text-sm font-semibold text-stone-800">
         {value || "—"}
       </p>

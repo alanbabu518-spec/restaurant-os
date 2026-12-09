@@ -1,4 +1,6 @@
+
 import os
+
 
 AI_SERVICE_TOKEN = os.getenv("AI_SERVICE_TOKEN", "")
 
