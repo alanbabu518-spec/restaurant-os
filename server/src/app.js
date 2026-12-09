@@ -20,6 +20,7 @@ import expenseRoutes from "./modules/expenses/expenses.routes.js";
 import purchaseRoutes from "./modules/purchases/purchases.routes.js";
 import inventoryRoutes from "./modules/inventory/inventory.routes.js";
 import purchaseOrderRoutes from "./modules/purchaseOrders/purchaseOrders.routes.js";
+import invoiceProcessingRoutes from "./modules/invoiceProcessing/invoiceProcessing.routes.js";
 
 const app = express();
 
@@ -59,6 +60,7 @@ app.use("/api/expenses", expenseRoutes);
 app.use("/api/purchases", purchaseRoutes);
 app.use("/api/inventory", inventoryRoutes);
 app.use("/api/purchase-orders", purchaseOrderRoutes);
+app.use("/api/invoice-processing", invoiceProcessingRoutes);
 
 // Centralized error handler must come after all routes
 app.use(errorHandler);
