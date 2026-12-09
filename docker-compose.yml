@@ -12,11 +12,19 @@ services:
       interval: 5s
       retries: 10
 
+  ai-service:
+    build: ./ai-service
+    environment:
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-local-dev-token-change-this}
+    restart: unless-stopped
+
   server:
     build: ./server
     depends_on:
       db:
         condition: service_healthy
+      ai-service:
+        condition: service_started
     environment:
       DATABASE_URL: postgresql://postgres:postgres@db:5432/restaurant_os
       DIRECT_URL: postgresql://postgres:postgres@db:5432/restaurant_os
@@ -25,6 +33,8 @@ services:
       NODE_ENV: development
       TRUST_PROXY: "1"
       PORT: "5007"
+      AI_SERVICE_URL: http://ai-service:8000
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-local-dev-token-change-this}
 
   client:
     build: ./client

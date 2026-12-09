@@ -26,3 +26,13 @@ venv/
 # OS
 .DS_Store
 Thumbs.db
+
+# Nested environment files
+**/.env
+**/.env.*
+!**/.env.example
+!/.env.example
+
+# Python test/cache files
+**/.pytest_cache/
+**/__pycache__/

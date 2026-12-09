@@ -43,6 +43,7 @@ const BUILT = new Set([
   "/inventory/purchase-orders",
   "/expenses",
   "/invoices",
+  "/ai/insights",
 ]);
 
 const HOME = {
@@ -133,12 +134,6 @@ const NAV = [
         text: "Expenses",
         icon: "wallet",
         roles: ["owner", "manager", "cashier"],
-      },
-      {
-        to: "/expenses/categories",
-        text: "Expense categories",
-        icon: "tag",
-        roles: MGMT,
       },
       {
         to: "/invoices",

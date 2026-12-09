@@ -24,25 +24,24 @@ import PurchaseOrders from "./pages/inventory/PurchaseOrders.jsx";
 
 import Expenses from "./pages/finance/Expenses.jsx";
 import SupplierInvoices from "./pages/finance/SupplierInvoices.jsx";
+import AIInsights from "./pages/ai/AIInsights.jsx";
 
 const MGMT = ["OWNER", "MANAGER"];
 
 const App = () => {
   return (
     <Routes>
-      {/* Public routes */}
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
 
-      {/* Authenticated routes */}
       <Route element={<ProtectedRoute />}>
         <Route element={<DashboardLayout />}>
-          {/* Management access */}
           <Route element={<ProtectedRoute roles={MGMT} />}>
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/staff" element={<Staff />} />
             <Route path="/suppliers" element={<Suppliers />} />
             <Route path="/invoices" element={<SupplierInvoices />} />
+            <Route path="/ai/insights" element={<AIInsights />} />
             <Route path="/inventory/categories" element={<Categories />} />
             <Route path="/inventory/warehouses" element={<Warehouses />} />
             <Route
@@ -51,7 +50,6 @@ const App = () => {
             />
           </Route>
 
-          {/* Management and kitchen access */}
           <Route
             element={<ProtectedRoute roles={["OWNER", "MANAGER", "CHEF"]} />}
           >
@@ -61,14 +59,12 @@ const App = () => {
             <Route path="/inventory/stock" element={<StockManagement />} />
           </Route>
 
-          {/* Management and waiter access */}
           <Route
             element={<ProtectedRoute roles={["OWNER", "MANAGER", "WAITER"]} />}
           >
             <Route path="/tables" element={<Tables />} />
           </Route>
 
-          {/* Management, kitchen and waiter access */}
           <Route
             element={
               <ProtectedRoute roles={["OWNER", "MANAGER", "CHEF", "WAITER"]} />
@@ -77,19 +73,16 @@ const App = () => {
             <Route path="/menu" element={<Menu />} />
           </Route>
 
-          {/* Management and cashier access */}
           <Route
             element={<ProtectedRoute roles={["OWNER", "MANAGER", "CASHIER"]} />}
           >
             <Route path="/expenses" element={<Expenses />} />
           </Route>
 
-          {/* All authenticated roles */}
           <Route path="/orders" element={<Orders />} />
         </Route>
       </Route>
 
-      {/* Default routes */}
       <Route path="/" element={<HomeRedirect />} />
       <Route path="*" element={<HomeRedirect />} />
     </Routes>
